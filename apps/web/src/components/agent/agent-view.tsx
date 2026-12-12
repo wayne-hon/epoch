@@ -454,14 +454,13 @@ export function AgentView({ variant = "page" }: { variant?: "page" | "dock" }) {
               <div className="min-h-0 flex-1 overflow-y-auto">
                 {panel === "automations" ? (
                   <AutomationsView
-                    embedded
                     onOpenSession={(id) => {
                       setPanel("chat");
                       void selectSession(id);
                     }}
                   />
                 ) : (
-                  <AgentManageView embedded />
+                  <AgentManageView />
                 )}
               </div>
             </>

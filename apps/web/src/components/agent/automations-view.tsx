@@ -2,9 +2,7 @@
 
 import { Button, Card, cn } from "@epoch/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CalendarClock, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { CalendarClock, Pencil, Play, Plus, Trash2, Zap } from "lucide-react";
 import { useState } from "react";
 import {
   type Automation,
@@ -17,9 +15,6 @@ import {
 } from "@/lib/agent-automations";
 import { listAgentPresets } from "@/lib/agent-presets";
 import { useI18n } from "@/lib/i18n";
-
-/** Same key `agent-view.tsx` uses to restore the current session. */
-const SESSION_STORAGE_KEY = "epoch.agent.session";
 
 interface Draft {
   name: string;
@@ -106,16 +101,9 @@ function statusTone(status: Automation["lastStatus"]): string {
   }
 }
 
-export function AutomationsView({
-  embedded = false,
-  onOpenSession,
-}: {
-  embedded?: boolean;
-  onOpenSession?: (id: string) => void;
-} = {}) {
+export function AutomationsView({ onOpenSession }: { onOpenSession: (id: string) => void }) {
   const { t, formatDate } = useI18n();
   const queryClient = useQueryClient();
-  const router = useRouter();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -210,36 +198,16 @@ export function AutomationsView({
   }
 
   function openSession(id: string): void {
-    if (onOpenSession !== undefined) {
-      onOpenSession(id);
-      return;
-    }
-    window.localStorage.setItem(SESSION_STORAGE_KEY, id);
-    router.push("/agent");
+    onOpenSession(id);
   }
 
   const automations = automationsQuery.data ?? [];
 
   return (
-    <div
-      className={
-        embedded
-          ? "flex min-h-0 flex-col gap-3 p-3"
-          : "mx-auto flex w-full max-w-5xl flex-col gap-3 p-3"
-      }
-    >
+    <div className="flex min-h-0 flex-col gap-3 p-3">
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          {embedded ? null : (
-            <Link
-              href="/agent"
-              className="inline-flex items-center gap-1 text-[10px] text-faint transition-colors hover:text-foreground"
-            >
-              <ArrowLeft className="size-3" />
-              Agent
-            </Link>
-          )}
-          <h1 className="mt-1 text-base font-semibold text-foreground">
+          <h1 className="text-base font-semibold text-foreground">
             {t("agent.automations.title")}
           </h1>
           <p className="mt-0.5 text-[11px] text-muted">{t("agent.automations.subtitle")}</p>

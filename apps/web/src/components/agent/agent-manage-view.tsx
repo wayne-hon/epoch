@@ -2,8 +2,7 @@
 
 import { Badge, Button, Card, CardHeader, CardTitle, cn } from "@epoch/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Copy, Plus, Save, Trash2 } from "lucide-react";
-import Link from "next/link";
+import { Copy, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   type AgentToolInfo,
@@ -35,12 +34,12 @@ const EMPTY_DRAFT: Draft = {
 };
 
 /**
- * Agent 工具管理（/agent/manage）。
+ * Agent 工具管理面板（从 Agent 页左侧栏「Agent 设置」进入，在对话面板内切换）。
  *
  * 从 Agent 页齿轮进入：顶部选模式 + 模型覆盖，下面管理该模式的
  * 工具 / MCP / SKILL 与系统提示词；「发现」页看未接入的 MCP 建议与工具用量。
  */
-export function AgentManageView({ embedded = false }: { embedded?: boolean } = {}) {
+export function AgentManageView() {
   const { t, locale } = useI18n();
   const queryClient = useQueryClient();
   const presetsQuery = useQuery({ queryKey: ["agent-presets"], queryFn: listAgentPresets });
@@ -212,20 +211,8 @@ export function AgentManageView({ embedded = false }: { embedded?: boolean } = {
   );
 
   return (
-    <div
-      className={
-        embedded ? "flex min-h-0 flex-col gap-2 p-2" : "page-shell flex flex-col gap-2 py-3"
-      }
-    >
+    <div className="flex min-h-0 flex-col gap-2 p-2">
       <div className="flex flex-wrap items-center gap-2">
-        {embedded ? null : (
-          <Link
-            href="/agent"
-            className="inline-flex items-center gap-1 text-[10px] text-faint transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-3" /> {t("agentManage.back")}
-          </Link>
-        )}
         <h1 className="text-base font-semibold tracking-tight text-foreground">
           {t("agentManage.title")}
         </h1>

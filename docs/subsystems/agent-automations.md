@@ -45,9 +45,9 @@ lastError / conditionArmed`。
 
 ## 界面入口
 
-- Agent 页左侧栏（`/agent`）顶部：「自动化任务」「Agent 设置」；点击后在主面板内切换，
-  URL 保持不变，`返回对话` 回到聊天；
-- 直达页 `/agent/automations`、`/agent/manage` 仍保留（分享链接/书签可用）。
+Agent 页左侧栏（`/agent`）顶部：「自动化任务」「Agent 设置」。点击后在主面板内切换，
+URL 保持不变，`返回对话` 回到聊天。没有单独的 `/agent/automations` 或 `/agent/manage`
+页面——两者都只是 Agent 页的内嵌面板。
 
 ## 测试
 
