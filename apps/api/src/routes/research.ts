@@ -6,6 +6,7 @@ import {
   CreateGateBodySchema,
   CreateHypothesisBodySchema,
   CreateSnapshotBodySchema,
+  CreateTrialBodySchema,
   ExperimentDetailResponseSchema,
   ExperimentListQuerySchema,
   ExperimentListResponseSchema,
@@ -19,6 +20,7 @@ import {
   SnapshotListQuerySchema,
   SnapshotListResponseSchema,
   SnapshotResponseSchema,
+  TrialResponseSchema,
   ValidationRequestSchema,
   ValidationResponseSchema,
 } from "../contracts";
@@ -27,6 +29,7 @@ import { resolveLocale } from "../lib/i18n";
 import { clientKey, RateLimiter, VALIDATION_LIMITS } from "../lib/rate-limit";
 import { enforceRole } from "../middleware/roles";
 import {
+  appendExperimentTrial,
   changeHypothesisStatus,
   createExperimentRecord,
   createHypothesisRecord,
@@ -234,6 +237,29 @@ const getExperimentRoute = createRoute({
   },
 });
 
+const appendTrialRoute = createRoute({
+  method: "post",
+  path: "/api/v1/research/experiments/{id}/trials",
+  tags: ["research"],
+  summary: "Append a trial to an experiment (server-assigned seq)",
+  description:
+    "Every trial is one degree of freedom in the deflated Sharpe denominator, so the ledger must keep failures too. `seq` is assigned by the server and unique per experiment; the experiment's `trials` counter is updated in the same transaction.",
+  operationId: "appendExperimentTrial",
+  request: {
+    params: IdParamsSchema,
+    body: {
+      required: true,
+      content: { "application/json": { schema: CreateTrialBodySchema } },
+    },
+  },
+  responses: {
+    201: jsonContent(TrialResponseSchema, "Trial appended"),
+    400: errorContent("Invalid request body"),
+    403: errorContent("Insufficient role: requires `researcher` or higher"),
+    404: errorContent("Experiment not found"),
+  },
+});
+
 const validateExperimentRoute = createRoute({
   method: "post",
   path: "/api/v1/research/experiments/{id}/validate",
@@ -422,6 +448,11 @@ export function registerResearchRoutes<S extends Schema, B extends string>(app: 
     .openapi(getExperimentRoute, async (c) => {
       const detail = await getExperimentDetail(c.get("db"), c.req.valid("param").id);
       return c.json(detail, 200);
+    })
+    .openapi(appendTrialRoute, async (c) => {
+      const body = c.req.valid("json");
+      const trial = await appendExperimentTrial(c.get("db"), c.req.valid("param").id, body);
+      return c.json({ trial, trialCount: trial.seq }, 201);
     })
     .openapi(validateExperimentRoute, async (c) => {
       const body = c.req.valid("json") ?? {};

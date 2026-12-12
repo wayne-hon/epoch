@@ -272,6 +272,11 @@ export const OPENAPI_ZH: OpenApiText = {
     validateExperiment: {
       summary: "运行实验验证并把本次运行登记为试验",
     },
+    appendExperimentTrial: {
+      summary: "向实验追加一条试验（服务端分配 seq）",
+      description:
+        "每条试验都是 deflated Sharpe 分母中的一个自由度，失败也必须入库。`seq` 由服务端分配且在实验内唯一，实验的 `trials` 计数在同一事务内更新。",
+    },
     recordExperimentGate: {
       summary: "记录闸门决定（code、paper 或小额实盘）",
     },

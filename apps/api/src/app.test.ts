@@ -422,7 +422,8 @@ describe("research domain", () => {
     });
     expect(document.paths).toHaveProperty("/api/v1/research/validate");
     expect(document.paths).toHaveProperty("/api/v1/research/hypotheses");
-    // Trials are written by the server after a validation run, never by clients.
-    expect(document.paths).not.toHaveProperty("/api/v1/research/experiments/{id}/trials");
+    // Trials are appended explicitly or written by a validation run; both land
+    // in the same ledger, and the OpenAPI document must expose the append path.
+    expect(document.paths).toHaveProperty("/api/v1/research/experiments/{id}/trials");
   });
 });
