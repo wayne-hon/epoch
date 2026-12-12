@@ -99,56 +99,59 @@
 
 ## 三、全市场行业地图（`GET /api/v1/market/map`）
 
-收盘后的行业地图：**只读存储，不调用任何数据源**。它回答「今天每个行业整体涨跌如何、宽度如何、各行业谁最强」，而不是「现在报价多少」。
+回答「今天每个行业整体涨跌如何、宽度如何、各行业谁最强」。优先使用**全市场实时快照**，
+失败时回退到库内日线，两条路径共用同一套分组/宽度口径。
 
-### 3.1 节点从哪里来
+### 3.1 数据来源与字段
 
-- `universe` 只接受 `cn`（默认也是 `cn`）；其它值走统一的 400 信封，不会悄悄换市场。
-- 节点 = `instruments.market = "cn"` 且**有最近两根可用日线**（两根收盘都 > 0）的标的。`price` = 最新收盘，`changePercent` = 最新两根收盘算出的比率（`0.1004` = +10.04%）。
-- 只有一根日线算不出涨跌幅、一根都没有的是无价可画，都计入顶层 `note` 的「N cn instrument(s) had fewer than two usable daily closes」，**绝不填 0 涨跌**。
-- 行业取 `instrument_industries.industry`（由 `db:sync-industries` 落库，见第四节）；没有行业行的标的——包括指数/ETF，以及厂商分类未覆盖的个股——归「其他」，`note` 同时说明有多少节点落在「其他」。
-- 地图不区分资产类别：`instruments` 里的 cn 指数/ETF 也是节点（只是落在「其他」）；这是**每个 instrument** 的字面口径，前端要过滤时自行按 `symbol` 判断。
+- **live（优先）**：`quote.all.cn`（必盈 `hsrl/real/all`，一次约 5,930 行），60s 缓存；
+  节点价格、涨跌幅、成交额与总/流通市值来自快照，行业与名称来自本地
+  `instrument_industries` / `instruments`（不拿厂商代码冒充名称）。
+- **stored（回退）**：最近两根可用日线收盘价；面积用 `shares_outstanding × close`
+  （股本由 `db:sync-caps` 从快照「市值 / 价」反推并落库，页面沿用「反推」标注）。
+- `source` 为 `live | stored`；`asOf` 是数据日期；live 额外带 `updatedAt`
+  （快照打印时刻，ISO-8601 `+08:00`），不是请求时间。
+- `weightBasis` 如实标注方块面积口径：`marketCap` → `amount` → `volume` → `equal`，
+  缺失时不假装有市值。
 
-### 3.2 分组、加权与龙头
+### 3.2 宇宙、节点与权重
 
-- `groups[]`：按行业分组，组内节点按 `changePercent` 降序（同值按 `symbol` 升序）；组间先按节点数降序、再按组涨跌幅降序、最后按行业名。
-- 组涨跌幅 = **成交量（股）加权**平均：`Σ(changePercent × 最新一根日线 volume) / Σvolume`。日线里没有成交额，用成交量是存储数据能证明的口径；全组都没有可用成交量时退化为等权平均。因此节点的 `amount` 目前**从不输出**（契约里保留字段是给未来有成交额的来源，不拿 `volume × close` 之类的近似冒充）。
-- `industries[]` 与 `groups[]` 同序，带 `nodes` 数与该组 `leader`（组内 `changePercent` 最高的节点）。
-- `asOf` 是**最新一根已存储日线的数据日期**（`YYYY-MM-DD`），不是请求时刻；`source` 恒为 `stored`。
+- `universe=cn`（默认）：全市场按总市值降序取前 `limit` 个节点；`limit` 100–800，
+  默认 300。
+- `universe=csi300`：暂以「市值前 300」近似，响应/前端明确标注「近似」，
+  不冒充官方成分股。
+- 节点：`symbol`、`name`、`industry`、`price`、`changePercent`、`marketCap`、
+  `floatMarketCap`（后两者 live 必带，stored 由股本反推）。
+- 指数/ETF 不计入方块；`breadth` 仍按全市场统计。缺少行业分类的个股归「其他」，
+  响应 `note` 会说明数量。
+- `covered` = 成功画出且有行业分类的节点数；`limit` = 本次节点上限；
+  `total` = 宽度分母（live 为全市场股票数，stored 为有最近两根收盘的标的数）。
 
-### 3.3 市场宽度（可执行分桶）
+### 3.3 分组、加权与龙头
 
-`breadth.bins` 是涨跌幅百分比的九桶**分区**（`p = changePercent × 100`，无重叠、无缝隙，顺序即 wire 顺序）：
+- 组内按市值权重降序（同权重按涨跌幅、再按 symbol）；组间按组权重和降序。
+- 组涨跌幅 = **市值加权**平均（缺失退流通市值 → 成交额 → 等权，与 `weightBasis` 一致）。
+- `industries[]` 与 `groups[]` 同序，带 `nodes` 数与组内 `leader`。
 
-| 桶      | 判定                     |
-| ------- | ------------------------ |
-| `≤-7`   | `p ≤ -7`                 |
-| `-7~-5` | `-7 < p ≤ -5`            |
-| `-5~-3` | `-5 < p ≤ -3`            |
-| `-3~-1` | `-3 < p ≤ -1`            |
-| `-1~1`  | `-1 < p < 1`（平盘区间） |
-| `1~3`   | `1 ≤ p < 3`              |
-| `3~5`   | `3 ≤ p < 5`              |
-| `5~7`   | `5 ≤ p < 7`              |
-| `≥7`    | `p ≥ 7`                  |
+### 3.4 市场宽度（可执行分桶）
 
-`up` / `down` / `flat` 按涨跌幅符号统计（`> 0` / `< 0` / `= 0`），三者之和与九桶计数之和都等于 `total`（地图节点数）。
+`breadth.bins` 是涨跌幅百分比的九桶**分区**（`p = changePercent × 100`，无重叠、无缝隙，
+顺序即 wire 顺序）：
 
-### 3.4 字段与降级
+| 桶      | 判定          |
+| ------- | ------------- |
+| `≤-7`   | `p ≤ -7`      |
+| `-7~-5` | `-7 < p ≤ -5` |
+| `-5~-3` | `-5 < p ≤ -3` |
+| `-3~-1` | `-3 < p ≤ -1` |
+| `-1~1`  | `-1 < p < 1`  |
+| `1~3`   | `1 ≤ p < 3`   |
+| `3~5`   | `3 ≤ p < 5`   |
+| `5~7`   | `5 ≤ p < 7`   |
+| `≥7`    | `p ≥ 7`       |
 
-`MarketMapBlock = { status: "ok" | "unavailable", data?, note? }`（HTTP 始终 200；非法 `universe` 才是 400）。
-
-| 字段                | 类型                                         | 说明                                       |
-| ------------------- | -------------------------------------------- | ------------------------------------------ |
-| `data.asOf`         | `YYYY-MM-DD`                                 | 最新一根已存储日线的数据日期               |
-| `data.source`       | `"stored"`                                   | 纯存储读，永远不是实时行情                 |
-| `data.groups[]`     | `{ industry, changePercent, nodes[] }`       | 组涨跌幅为成交量加权平均                   |
-| `data.breadth`      | `{ bins[9], up, down, flat }`                | 见 3.3                                     |
-| `data.industries[]` | `{ industry, changePercent, nodes, leader }` | 与 `groups` 同序                           |
-| `data.total`        | number                                       | 地图节点数（宽度分母）                     |
-| `note`              | `string?`                                    | 被排除的标的数、落在「其他」的节点数等说明 |
-
-库内完全没有可用日线时返回 200 + `status: "unavailable"` 与说明（提示先跑 ingest 与行业同步），不会返回空的 `ok`。服务端结果缓存 60s（`Cache-Control: public, max-age=60`）：同一页面的多次请求合并成一次 296 行的存储读。
+live 路径覆盖全市场约 5,930 只股票；stored 路径覆盖所有具备两根有效收盘的标的。
+`up/down/flat` 与九桶同源，避免两套口径。
 
 ## 四、行业分类同步（`pnpm db:sync-industries`）
 
