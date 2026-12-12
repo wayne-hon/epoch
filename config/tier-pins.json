@@ -1,0 +1,28 @@
+{
+  "pins": [
+    {
+      "id": "cn.equity.daily",
+      "tier": "blocked",
+      "reason": "Eastmoney push2his is blocked by WAF from this egress; do not let a probe report auto-promote it.",
+      "pinnedAt": "2026-12-03T15:00:00.000Z"
+    },
+    {
+      "id": "cn.equity.universe",
+      "tier": "blocked",
+      "reason": "Eastmoney push2 WAF block; Sina/Tencent fallbacks cover the use case.",
+      "pinnedAt": "2026-12-03T15:00:00.000Z"
+    },
+    {
+      "id": "cn.lhb.sse",
+      "tier": "probation",
+      "reason": "Human conservative: p95 ~1.2s, small sample; revisit after 3 stable days.",
+      "pinnedAt": "2026-12-03T15:00:00.000Z"
+    },
+    {
+      "id": "cn.equity.daily_tx",
+      "tier": "blocked",
+      "reason": "Tencent fqkline returned HTTP 501 on 2026-12-04 (looks like anti-crawler gating, not an outage); keep blocked until probes recover on 2-3 consecutive days, then unpin. Chain falls through to cn.equity.kline_sina. See docs/operations/crawl-policy.md §五.",
+      "pinnedAt": "2026-12-04T00:15:00.000Z"
+    }
+  ]
+}

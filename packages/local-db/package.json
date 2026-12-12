@@ -1,0 +1,26 @@
+{
+  "name": "@epoch/local-db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Edge-side SQLite cache: .epochpack install, integrity check, hot-window pruning.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema.sql": "./src/schema.sql"
+  },
+  "scripts": {
+    "build:schema": "node src/scripts/generate-schema.ts",
+    "stats": "node src/scripts/stats.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@epoch/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

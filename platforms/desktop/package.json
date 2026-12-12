@@ -1,0 +1,14 @@
+{
+  "name": "epoch-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Tauri 2 shell for Epoch. Loads the deployed web app.",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0"
+  }
+}

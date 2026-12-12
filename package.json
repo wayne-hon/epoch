@@ -1,0 +1,50 @@
+{
+  "name": "epoch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Epoch — a composable market intelligence platform.",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "biome check . && node scripts/check-docs.mjs",
+    "lint:fix": "biome check --write .",
+    "docs:check": "node scripts/check-docs.mjs",
+    "format": "biome format --write .",
+    "db:generate": "pnpm --filter @epoch/db db:generate",
+    "db:migrate": "pnpm --filter @epoch/db db:migrate",
+    "db:seed": "pnpm --filter @epoch/db db:seed",
+    "db:sync-industries": "pnpm --filter @epoch/db db:sync-industries",
+    "db:ingest": "pnpm --filter @epoch/db ingest",
+    "db:ingest:universe": "pnpm --filter @epoch/db ingest:universe",
+    "db:ingest-hourly": "pnpm --filter @epoch/db ingest:hourly",
+    "db:ingest:daily": "pnpm --filter @epoch/db ingest:daily",
+    "db:capture-auction": "pnpm --filter @epoch/db capture:auction",
+    "db:backfill": "pnpm --filter @epoch/db backfill",
+    "db:backfill:all": "pnpm --filter @epoch/db backfill:all",
+    "db:coverage": "pnpm --filter @epoch/db coverage",
+    "db:sync-caps": "pnpm --filter @epoch/db sync:caps",
+    "db:read-model:rebuild": "pnpm --filter @epoch/db read-model:rebuild",
+    "db:reset": "pnpm --filter @epoch/db db:reset",
+    "packs:build": "pnpm --filter @epoch/db packs:build",
+    "bench:sqlite": "pnpm --filter @epoch/db bench:sqlite",
+    "local:build-schema": "pnpm --filter @epoch/local-db build:schema",
+    "local:stats": "pnpm --filter @epoch/local-db stats",
+    "db:reconcile": "pnpm --filter @epoch/db reconcile",
+    "db:repair:candles": "pnpm --filter @epoch/db repair:candles",
+    "db:snapshot": "pnpm --filter @epoch/db snapshot",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test",
+    "e2e": "pnpm --filter @epoch/web e2e"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  }
+}

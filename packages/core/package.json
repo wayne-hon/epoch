@@ -1,0 +1,28 @@
+{
+  "name": "@epoch/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./indicators": "./src/indicators/index.ts",
+    "./backtest": "./src/backtest/index.ts",
+    "./market": "./src/market/index.ts",
+    "./schemas": "./src/schemas.ts",
+    "./data-packs": "./src/data-packs/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

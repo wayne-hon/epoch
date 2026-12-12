@@ -1,0 +1,97 @@
+/**
+ * Cockpit: index strip, the three vendor pools (limit-up / broken / strong) and
+ * the derived streak ladder + review shell.
+ *
+ * Mirrors the Chinese domain file key for key; the `satisfies` clause in
+ * `dictionaries/en/index.ts` makes a missing translation a compile error.
+ */
+export const cockpit = {
+  "cockpit.eyebrow": "Sentiment · Limit-up pools",
+  "cockpit.title": "Cockpit",
+  "cockpit.subtitle":
+    "Index snapshot, limit-up / broken / strong pools and streak height: Biying pools are the realtime contract, daily-bar derivations stay as the labelled fallback.",
+  "cockpit.updated": "Data as of {time}",
+  "cockpit.tradingDate": "Trading day {date}",
+  "cockpit.tradingDateUnknown": "Trading day pending",
+  "cockpit.universe": "{count} instruments covered",
+  "cockpit.disclaimer":
+    "Limit-up / broken / strong pools come from Biying (60 s cache); the streak ladder is derived from daily bars. Research only, not investment advice.",
+  "cockpit.date.label": "Trading day",
+  "cockpit.source.biying": "Source: Biying",
+  "cockpit.source.derived": "Source: daily-bar derivation",
+  "cockpit.index.label": "Index snapshot",
+  "cockpit.index.unavailable": "Index snapshot unavailable",
+  "cockpit.tab.label": "Cockpit views",
+  "cockpit.tab.preopen": "Pre-market",
+  "cockpit.tab.limitUp": "Limit-up pool",
+  "cockpit.tab.broken": "Broken pool",
+  "cockpit.tab.strong": "Strong pool",
+  "cockpit.tab.streak": "Streak ladder",
+  "cockpit.tab.review": "Review",
+  "cockpit.pool.limitUp": "Limit-up pool",
+  "cockpit.pool.broken": "Broken-limit pool",
+  "cockpit.pool.strong": "Strong pool",
+  "cockpit.pool.tableLabel": "Pool rows",
+  "cockpit.pool.empty": "No names in this pool right now.",
+  "cockpit.pool.rows": "{count} rows",
+  "cockpit.pool.liveNote": "Biying pool (60 s cache), read for one trading day.",
+  "cockpit.pool.fallbackNote":
+    "The Biying pool could not be read; the rows below are derived from daily bars (no live queued bids) and are a degraded reference only.",
+  "cockpit.pool.strongTitle": "Strong pool is unavailable",
+  "cockpit.pool.strongFallback":
+    "The strong pool has no daily-bar equivalent, so there is nothing to fall back to. Retry later or switch the trading day.",
+  "cockpit.search.placeholder": "Search symbol or name",
+  "cockpit.table.label": "Limit-up watchlist",
+  "cockpit.table.symbol": "Symbol",
+  "cockpit.table.name": "Name",
+  "cockpit.table.price": "Last",
+  "cockpit.table.change": "Change",
+  "cockpit.table.limitPrice": "Limit price",
+  "cockpit.table.consecutive": "Streak",
+  "cockpit.table.turnover": "Turnover",
+  "cockpit.table.turnoverRate": "Turnover rate",
+  "cockpit.table.amount": "Turnover value",
+  "cockpit.table.boardCount": "Streak",
+  "cockpit.table.sealTime": "Seal time",
+  "cockpit.table.sealAmount": "Sealed funds",
+  "cockpit.table.brokenCount": "Breaks",
+  "cockpit.table.evidence": "Evidence & limits",
+  "cockpit.table.empty": "No limit-up names today.",
+  "cockpit.table.emptySearch": "No limit-up names match “{query}”.",
+  "cockpit.table.emptyAction": "Clear search",
+  "cockpit.table.rows": "{count} rows",
+  "cockpit.table.keysHint": "Click a row to open the instrument",
+  "cockpit.table.loading": "Loading limit-up watchlist",
+  "cockpit.consecutive": "{count} boards",
+  "cockpit.evidence.derived": "Derived from daily bars",
+  "cockpit.evidence.noBid": "No live queued bids",
+  "cockpit.limitUp.title": "Limit-up board",
+  "cockpit.limitUp.subtitle": "Grouped by close state: sealed, near the limit and broken.",
+  "cockpit.limitUp.limitUp": "Sealed",
+  "cockpit.limitUp.nearLimit": "Near limit",
+  "cockpit.limitUp.broken": "Broken",
+  "cockpit.limitUp.empty": "No names in this group.",
+  "cockpit.limitUp.note":
+    "“Near limit” means change ≥ 80% of the limit width; “broken” means the intraday high touched the limit price. Neither carries order-book depth.",
+  "cockpit.ladder.title": "Streak ladder",
+  "cockpit.ladder.subtitle":
+    "Grouped by consecutive limit-up days; bar width reflects the number of names.",
+  "cockpit.ladder.first": "First board",
+  "cockpit.ladder.second": "Two boards",
+  "cockpit.ladder.thirdPlus": "Three or more",
+  "cockpit.ladder.highest": "Longest streak",
+  "cockpit.ladder.count": "{count} names",
+  "cockpit.ladder.empty":
+    "No streaks today: either no limit-ups, or the daily-bar data is not ready yet.",
+  "cockpit.ladder.max": "Longest {count} boards",
+  "cockpit.ladder.aria": "Streak ladder with {count} instruments",
+  "cockpit.review.title": "Review",
+  "cockpit.review.subtitle": "After the close: how solid the seals were and how streaks advanced.",
+  "cockpit.review.emptyTitle": "Review module under construction",
+  "cockpit.review.emptyBody":
+    "Once sealed and broken order-book details land, this view will show seal rate, break rate and promotion rate. Until then it stays empty rather than guessing.",
+  "cockpit.unavailable.title": "Limit-up data is temporarily unavailable",
+  "cockpit.unavailable.body":
+    "The endpoint is not deployed yet or the source has no daily bars. The index strip and page frame stay usable; retry later.",
+  "cockpit.unavailable.retry": "Retry",
+} as const;

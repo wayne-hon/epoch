@@ -1,0 +1,1 @@
+ALTER TABLE `agent_presets` ADD `model` text;

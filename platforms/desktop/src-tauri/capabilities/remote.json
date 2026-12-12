@@ -1,0 +1,9 @@
+{
+  "identifier": "remote-web",
+  "description": "Minimal core permission set for the deployed web app that the shell loads remotely. Tauri only exposes IPC (and therefore window.__TAURI__) to remote origins listed here; without this capability the remote page is detected as a plain browser page. Keep the URL patterns in sync with the address in web-dist/index.html and never widen them to a wildcard host.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://localhost:3000/*", "http://127.0.0.1:3000/*", "https://epoch.example.com/*"]
+  },
+  "permissions": ["core:default"]
+}

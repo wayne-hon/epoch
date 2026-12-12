@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Minimal capability set for the bundled local page the shell opens first (web-dist/index.html in build.frontendDist). Only core window/webview APIs are granted; filesystem, dialog, notification and updater plugins must be added here explicitly when the shell starts using them. The remotely loaded web app is covered by capabilities/remote.json instead.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

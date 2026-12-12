@@ -1,0 +1,1 @@
+ALTER TABLE `users` ADD `role` text DEFAULT 'researcher' NOT NULL CONSTRAINT `users_role_check` CHECK(`role` in ('viewer', 'researcher', 'approver', 'executor'));--> statement-breakpoint

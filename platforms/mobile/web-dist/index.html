@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+
+    <!--
+      Epoch 移动壳的本地兜底页（capacitor.config.ts → webDir = web-dist）。
+
+      正常情况下看不到本页：config 里设置了 server.url，Android WebView 直接加载
+      远程 Web 应用（默认 http://10.0.2.2:3000，即模拟器访问宿主机的回环地址）。
+      本页存在的两个作用：
+        1) 满足 Capacitor CLI 对 webDir/index.html 的要求（缺目录时 `cap add/sync` 失败）；
+        2) 若把 server.url 去掉或加载失败，作为「需要联网」的说明页 + 跳转入口。
+
+      生产请把下面 meta refresh 的 URL 改为部署地址，并同步 capacitor.config.ts 的
+      server.url（https）与 allowNavigation。改完执行 `npx cap sync android`。
+    -->
+    <title>Epoch · 正在连接</title>
+
+    <meta http-equiv="refresh" content="0; url=http://10.0.2.2:3000" />
+
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right)
+          env(safe-area-inset-bottom) env(safe-area-inset-left);
+        box-sizing: border-box;
+        background: #0b0f14;
+        color: #f0f2f4;
+      }
+      main {
+        max-width: 30rem;
+        margin: 1.5rem;
+        padding: 1.75rem 1.5rem;
+        border: 1px solid #2b3138;
+        border-radius: 0.875rem;
+        background: #14171c;
+      }
+      h1 {
+        margin: 0 0 0.25rem;
+        font-size: 1.375rem;
+      }
+      p {
+        margin: 0.75rem 0 0;
+        font-size: 0.875rem;
+        line-height: 1.65;
+        color: #a8b0ba;
+      }
+      a {
+        color: #b3ee55;
+      }
+      .hint {
+        font-size: 0.8125rem;
+        color: #737d89;
+      }
+      code {
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+        font-size: 0.8125rem;
+        color: #b3ee55;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Epoch</h1>
+      <p>正在连接服务端…</p>
+      <p>
+        移动壳是「远程 URL 模式」：页面与 API 都由服务端提供，本机没有离线副本。
+        Android 模拟器上宿主机地址是 <a href="http://10.0.2.2:3000">http://10.0.2.2:3000</a>，
+        真机请改成局域网地址或部署域名。
+      </p>
+      <p class="hint">
+        本页是打包用的本地占位页，不包含业务代码。<strong>生产请把本文件
+        <code>meta refresh</code> 的 URL 与 <code>capacitor.config.ts</code> 的
+        <code>server.url</code> 都改为部署地址</strong>，然后执行
+        <code>npx cap sync android</code>。
+      </p>
+    </main>
+  </body>
+</html>

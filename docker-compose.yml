@@ -1,0 +1,26 @@
+name: epoch
+
+services:
+  db:
+    # TimescaleDB is a Postgres 17 distribution with hypertables — the right
+    # home for OHLCV time series at production scale.
+    image: timescale/timescaledb:latest-pg17
+    container_name: epoch-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: epoch
+      POSTGRES_PASSWORD: epoch
+      POSTGRES_DB: epoch
+    ports:
+      - "5432:5432"
+    volumes:
+      - epoch-db:/var/lib/postgresql/data
+      - ./scripts/timescale.sql:/docker-entrypoint-initdb.d/10-timescale.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U epoch -d epoch"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  epoch-db:

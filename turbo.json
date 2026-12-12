@@ -1,0 +1,69 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": ["**/.env", "biome.json", "packages/config/**"],
+  "globalEnv": [
+    "NODE_ENV",
+    "DATABASE_URL",
+    "PGLITE_DIR",
+    "AUTO_SEED",
+    "DATA_PROVIDER",
+    "API_PORT",
+    "API_URL",
+    "FUYAO_API_KEY",
+    "BY_API_KEY",
+    "WEB_ORIGIN",
+    "NEXT_PUBLIC_API_URL",
+    "BETTER_AUTH_SECRET",
+    "BETTER_AUTH_URL",
+    "MCP_TOKEN",
+    "LOG_LEVEL",
+    "AGENT_PROVIDER",
+    "AGENT_DEFAULT_MARKET",
+    "AGENT_MODEL",
+    "AGENT_BASE_URL",
+    "AGENT_API_KEY",
+    "AGENT_TEMPERATURE",
+    "AGENT_CONTEXT_WINDOW",
+    "AGENT_MAX_TOKENS",
+    "AGENT_MAX_TURNS",
+    "AGENT_AUTO_COMPACT",
+    "AGENT_TOKEN_BUDGET",
+    "AGENT_MODEL_ROUTING",
+    "AGENT_FAST_MODEL",
+    "AGENT_DEEP_MODEL",
+    "DATASOURCE_ADMIN_TOKEN",
+    "DATASOURCE_APPLY_TIERS",
+    "DATASOURCE_TIER_POLICY",
+    "DATASOURCE_TIER_PINS",
+    "DATASOURCE_PROBE_REPORT",
+    "DATASOURCE_PROBE_RATE_LIMIT",
+    "DATASOURCE_PROBE_INTERVAL_MIN",
+    "DATASOURCE_PROBE_INITIAL_DELAY_SEC",
+    "SNAPSHOT_SCHEDULE",
+    "SNAPSHOT_AT",
+    "TUSHARE_TOKEN",
+    "VENDOR_PRIORITY",
+    "VENDOR_DISABLE",
+    "INGEST_SOURCE",
+    "INGEST_INTERVAL_MS",
+    "INGEST_JITTER_MS",
+    "INGEST_STOP_ON_BLOCK"
+  ],
+  "tasks": {
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": [".next/**", "!.next/cache/**", "dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^typecheck"],
+      "outputs": []
+    },
+    "test": {
+      "outputs": []
+    }
+  }
+}

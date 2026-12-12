@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <!--
+      Epoch 桌面壳的本地入口页（tauri.conf.json → build.frontendDist = ../web-dist）。
+
+      它不是业务页面：业务全部在 apps/web（服务端渲染），所以这里只有一个跳转。
+      默认跳转到本地开发服务器 http://localhost:3000，与 `pnpm dev` 的 Web 端口一致。
+
+      生产请改为部署地址，例如：
+          <meta http-equiv="refresh" content="0; url=https://epoch.example.com" />
+      同时把 src-tauri/capabilities/remote.json 的 remote.urls 改成同一个源——
+      否则远程页拿不到 IPC，window.__TAURI__ 不存在，壳内会按纯浏览器页面运行。
+
+      这个文件会被嵌入 exe：改完必须重新 `npm run build` 才生效。
+      另一个办法是直接把 tauri.conf.json 的 app.windows[0].url 改成目标地址（此时本页不再被使用）。
+    -->
+    <title>Epoch · 正在连接</title>
+
+    <meta http-equiv="refresh" content="0; url=http://localhost:3000" />
+
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #0b0f14;
+        color: #f0f2f4;
+      }
+      main {
+        max-width: 34rem;
+        padding: 2.5rem 2rem;
+        border: 1px solid #2b3138;
+        border-radius: 0.875rem;
+        background: #14171c;
+      }
+      h1 {
+        margin: 0 0 0.25rem;
+        font-size: 1.5rem;
+        letter-spacing: 0.02em;
+      }
+      p {
+        margin: 0.75rem 0 0;
+        font-size: 0.9375rem;
+        line-height: 1.65;
+        color: #a8b0ba;
+      }
+      a {
+        color: #b3ee55;
+      }
+      .hint {
+        font-size: 0.8125rem;
+        color: #737d89;
+      }
+      code {
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+        font-size: 0.8125rem;
+        color: #b3ee55;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Epoch</h1>
+      <p>正在加载 Web 应用…</p>
+      <p>
+        默认地址是本机开发服务器 <a href="http://localhost:3000">http://localhost:3000</a>。
+        若本页停留超过几秒，说明该地址当前不可访问（没有运行 <code>pnpm --filter @epoch/web dev</code>，
+        或还没有改成部署地址）。
+      </p>
+      <p class="hint">
+        本页是打包用的本地占位页，不包含业务代码。<strong>生产请把本文件
+        <code>meta refresh</code> 的 URL 改为部署地址</strong>（并同步
+        <code>src-tauri/capabilities/remote.json</code> 的域名白名单），或改用
+        <code>app.windows[0].url</code> 直接指向部署地址。
+      </p>
+    </main>
+  </body>
+</html>

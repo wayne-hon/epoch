@@ -1,0 +1,1 @@
+ALTER TABLE `auction_prints` ADD `curve` text;

@@ -1,0 +1,54 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  esbuild: true
+
+# Single source of truth for dependency versions across the monorepo.
+# Reference with `"pkg": "catalog:"` in any workspace package.json.
+catalog:
+  # --- Tooling ---------------------------------------------------------------
+  "@biomejs/biome": 2.6.9
+  "@playwright/test": 1.65.1
+  "@types/node": 24.19.4
+  tsx: 4.23.15
+  turbo: 2.11.13
+  typescript: 5.9.3
+  vite: 7.2.4
+  vitest: 5.1.2
+
+  # --- Runtime: shared -------------------------------------------------------
+  zod: 4.6.7
+
+  # --- Runtime: API ----------------------------------------------------------
+  "@hono/node-server": 2.1.11
+  "@hono/zod-openapi": 1.6.3
+  "@scalar/hono-api-reference": 0.12.27
+  better-auth: 1.7.29
+  dotenv: 18.0.10
+  hono: 4.13.23
+  pino: 10.4.0
+  pino-pretty: 13.2.0
+
+  # --- Runtime: database -----------------------------------------------------
+  drizzle-kit: 0.31.11
+  drizzle-orm: 0.45.4
+
+  # --- Runtime: web ----------------------------------------------------------
+  "@tanstack/react-query": 5.108.4
+  "@tailwindcss/postcss": 4.3.5
+  "@types/react": 19.3.3
+  "@types/react-dom": 19.3.0
+  class-variance-authority: 0.7.1
+  clsx: 2.1.1
+  geist: 1.9.2
+  lightweight-charts: 5.3.0
+  lucide-react: 1.84.0
+  next: 16.4.6
+  react: 19.3.1
+  react-dom: 19.3.1
+  react-markdown: 10.1.0
+  remark-gfm: 4.0.1
+  tailwind-merge: 3.7.1
+  tailwindcss: 4.3.5

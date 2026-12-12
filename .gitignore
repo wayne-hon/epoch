@@ -1,0 +1,54 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# builds
+.next/
+out/
+dist/
+*.tsbuildinfo
+.turbo/
+
+# environment
+.env
+.env.*
+!.env.example
+
+# local data (PGlite default directory)
+.data/
+*.pglite
+
+# generated data packs (pnpm packs:build default output)
+data/
+
+# tests
+coverage/
+playwright-report/
+test-results/
+.screens/
+
+# editors / os
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# native shells (Tauri / Capacitor) 鈥?build artefacts and secrets
+platforms/desktop/src-tauri/target/
+platforms/mobile/android/local.properties
+platforms/mobile/android/.gradle/
+platforms/mobile/android/build/
+platforms/mobile/android/app/build/
+*.keystore
+*.jks
+*.p12
+
+# runtime secrets / local config (created on startup)
+.epoch/

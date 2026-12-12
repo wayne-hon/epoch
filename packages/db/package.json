@@ -1,0 +1,53 @@
+{
+  "name": "@epoch/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema/index.ts",
+    "./scripts/pack": "./src/scripts/pack.ts"
+  },
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/scripts/migrate.ts",
+    "db:seed": "tsx src/scripts/seed.ts",
+    "db:sync-industries": "tsx src/scripts/sync-industries.ts",
+    "db:reset": "tsx src/scripts/reset.ts",
+    "snapshot": "tsx src/scripts/snapshot.ts",
+    "db:studio": "drizzle-kit studio",
+    "ingest": "tsx src/scripts/ingest.ts",
+    "ingest:universe": "tsx src/scripts/ingest-universe.ts",
+    "ingest:hourly": "tsx src/scripts/ingest-hourly.ts",
+    "ingest:daily": "tsx src/scripts/ingest-daily.ts",
+    "capture:auction": "tsx src/scripts/capture-auction.ts",
+    "backfill": "tsx src/scripts/backfill.ts",
+    "backfill:all": "tsx src/scripts/backfill-all.ts",
+    "coverage": "tsx src/scripts/coverage.ts",
+    "sync:caps": "tsx src/scripts/sync-caps.ts",
+    "read-model:rebuild": "tsx src/scripts/rebuild-read-model.ts",
+    "packs:build": "tsx src/scripts/pack.ts",
+    "bench:sqlite": "tsx src/scripts/bench-sqlite.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "reconcile": "tsx src/scripts/reconcile.ts",
+    "repair:candles": "tsx src/scripts/repair-candles.ts",
+    "ingest:multi-asset": "tsx src/scripts/ingest-multi-asset.ts",
+    "seed:demo-candles": "tsx src/scripts/seed-demo-candles.ts",
+    "restore:candles-snapshot": "tsx src/scripts/restore-candles-from-snapshot.ts"
+  },
+  "dependencies": {
+    "@epoch/agent": "workspace:*",
+    "@epoch/core": "workspace:*",
+    "@epoch/datasource": "workspace:*",
+    "dotenv": "catalog:",
+    "drizzle-orm": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "drizzle-kit": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

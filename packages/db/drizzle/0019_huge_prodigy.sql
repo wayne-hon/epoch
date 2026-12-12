@@ -1,0 +1,1 @@
+ALTER TABLE `agent_presets` ADD `tool_defaults` text DEFAULT '{}' NOT NULL;

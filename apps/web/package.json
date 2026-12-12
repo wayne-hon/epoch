@@ -1,0 +1,46 @@
+{
+  "name": "@epoch/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "typegen": "next typegen",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@epoch/agent": "workspace:*",
+    "@epoch/api": "workspace:*",
+    "@epoch/core": "workspace:*",
+    "@epoch/quant": "workspace:*",
+    "@epoch/ui": "workspace:*",
+    "@tanstack/react-query": "catalog:",
+    "better-auth": "catalog:",
+    "fancy-canvas": "^2.1.0",
+    "geist": "catalog:",
+    "hono": "catalog:",
+    "lightweight-charts": "catalog:",
+    "lucide-react": "catalog:",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-markdown": "catalog:",
+    "remark-gfm": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@tailwindcss/postcss": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "dotenv": "catalog:",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
