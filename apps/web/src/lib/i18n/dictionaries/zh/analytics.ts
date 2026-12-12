@@ -9,7 +9,6 @@
  * industry Brinson.
  */
 export const analytics = {
-  "analytics.eyebrow": "L5 · 归因 / Alpha 衰减",
   "analytics.title": "归因",
   "analytics.subtitle":
     "用账户已落库的净值、最新组合快照与基准指数收盘价，回答「超额收益从哪来」；证据不足一律显示「暂不可用」，不编造 0%。",

@@ -1,7 +1,7 @@
 /** AI research team: run list, audited detail and human gates. */
 export const team = {
-  "nav.team": "团队",
   "team.eyebrow": "AI 研究团队",
+  "nav.team": "团队",
   "team.title": "团队审批台",
   "team.subtitle":
     "四角色对抗式研究：提议 → 人类闸门 → 实现 → 批评 → 独立复现 → 终审。结论可审计，闸门决定只追加、不重跑。",

@@ -1,6 +1,5 @@
 /** Backtest lab and validation workbench. */
 export const research = {
-  "validation.eyebrow": "研究与验证",
   "validation.title": "验证工作台",
   "validation.subtitle":
     "在存储的历史数据上跑走步验证：purge + embargo 切分、扣除 A 股摩擦、Deflated Sharpe 与 PBO，并用零 alpha 替代面板估计流水线的「制造能力」。",
@@ -92,7 +91,6 @@ export const research = {
     "用同分布但零可预测性的替代面板跑同一套流程，得到这条流水线能凭空造出多少 Sharpe。",
   "research.title": "回测实验室",
   "research.subtitle": "在存储的历史数据上运行只做多的 SMA 交叉策略，计入费用、滑点与整手规则。",
-  "research.eyebrow": "研究",
   "research.badge": "SMA 交叉",
   "research.config.title": "配置",
   "research.config.meta": "只做多 · 日线",

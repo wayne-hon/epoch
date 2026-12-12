@@ -6,7 +6,6 @@
  * measured yet" into a rejection.
  */
 export const paper = {
-  "paper.eyebrow": "GATE 02 / GATE 03",
   "paper.title": "模拟盘",
   "paper.subtitle":
     "模拟盘账户、每日净值与成交记录是 GATE 02/03 的唯一证据：闸门由 API 依据落库行即时重算，数据不足一律显示「证据不足」，不会被说成失败。",

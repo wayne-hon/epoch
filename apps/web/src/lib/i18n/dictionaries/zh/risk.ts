@@ -7,7 +7,6 @@
  * the check is a pure calculation that may be run on every order preview.
  */
 export const risk = {
-  "risk.eyebrow": "风控 · KILL SWITCH",
   "risk.title": "风控",
   "risk.subtitle":
     "全局熔断开关、硬性限额与下单前检查：冻结/解冻必须写明原因并写入审计；检查是纯计算，不写入任何状态，可以反复预览。",

@@ -1,6 +1,5 @@
 /** Research workbench: signal table, toolbar and inspector. */
 export const workbench = {
-  "workbench.eyebrow": "Research · Signals",
   "workbench.title": "Research workbench",
   "workbench.subtitle":
     "Dense signal table + inspector: what to watch today, why, and which evidence is still missing.",

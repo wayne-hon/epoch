@@ -420,7 +420,6 @@ export function WatchlistView() {
     <div className="flex min-h-0 w-full flex-col gap-1.5 p-1.5 lg:h-[calc(100dvh-93px)] min-[1366px]:h-[calc(100dvh-57px)]">
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1">
         <h1 className="text-sm font-medium text-foreground">{t("watchlist.title")}</h1>
-        <span className="hidden text-[10px] text-faint sm:inline">{t("watchlist.subtitle")}</span>
         {quoteClock ? (
           <span className="num text-[10px] text-faint">
             {t("watchlist.asOf", { time: quoteClock })}

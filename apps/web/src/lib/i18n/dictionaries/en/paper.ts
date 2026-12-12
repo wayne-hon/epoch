@@ -6,7 +6,6 @@
  * as a rejection.
  */
 export const paper = {
-  "paper.eyebrow": "GATE 02 / GATE 03",
   "paper.title": "Paper trading",
   "paper.subtitle":
     "Paper accounts, daily NAV and fills are the only evidence for GATE 02/03: the API recomputes both gates from the stored rows, and an insufficient window stays “not enough evidence” instead of becoming a failure.",

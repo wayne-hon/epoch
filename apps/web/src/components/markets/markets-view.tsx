@@ -93,7 +93,6 @@ export function MarketsView() {
           <h1 className="text-lg font-semibold tracking-tight text-foreground">
             {t("markets.title")}
           </h1>
-          <span className="text-[10px] text-faint">{t("markets.subtitle")}</span>
         </div>
         <div className="flex items-center gap-2">
           <div className="relative">

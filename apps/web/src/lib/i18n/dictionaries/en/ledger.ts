@@ -1,6 +1,5 @@
 /** Research ledger: registered runs, audit trail and strategy lifecycle. */
 export const ledger = {
-  "ledger.eyebrow": "Reproducibility",
   "ledger.title": "Research ledger",
   "ledger.subtitle":
     "Every registered run, audited action and strategy state, forming an evidence chain for reproducibility and accountability: same config, same data, same seed, same conclusion.",

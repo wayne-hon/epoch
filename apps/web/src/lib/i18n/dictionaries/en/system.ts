@@ -47,7 +47,6 @@ export const system = {
   "sources.emptyFilter": "No matching source or interface",
   "sources.servesCapability": "Serves",
   "sources.rankLabel": "Priority",
-  "system.config.eyebrow": "System",
   "system.config.title": "System configuration",
   "system.config.subtitle":
     "Environment-style configuration: datasource API keys and agent model settings. Per-source call rules (daily budget, min interval, concurrency) live on the Data sources page. Secrets are write-only (only the last 4 digits are echoed), stored in .epoch/secret.json and mirrored into the process env. Datasource and model clients snapshot config at boot, so a restart fully applies changes.",

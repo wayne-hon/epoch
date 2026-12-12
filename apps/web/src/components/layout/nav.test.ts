@@ -35,6 +35,8 @@ const PRE_GROUPING_URLS = [
   // Published after the grouping refactor: the datasource console.
   "/system/sources",
   "/system/config",
+  // Published after the grouping refactor: the product overview page.
+  "/about",
 ];
 
 const internalHrefs = NAV_GROUPS.flatMap((group) =>

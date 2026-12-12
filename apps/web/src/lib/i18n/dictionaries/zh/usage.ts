@@ -7,7 +7,6 @@
  * the page is allowed to ship before the API grows `byRole` / `events`.
  */
 export const usage = {
-  "usage.eyebrow": "成本 · 分摊",
   "usage.title": "用量报表",
   "usage.subtitle":
     "Agent 会话的 token 消耗与角色分摊：总用量、实测与估算分开呈现，预算是否有风险一眼可见。",

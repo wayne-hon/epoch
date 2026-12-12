@@ -1,7 +1,7 @@
 /** AI research team: run list, audited detail and human gates. */
 export const team = {
-  "nav.team": "Team",
   "team.eyebrow": "AI research team",
+  "nav.team": "Team",
   "team.title": "Team approval desk",
   "team.subtitle":
     "Adversarial research in four roles: propose → human gate → implement → critique → independent replication → final gate. Everything is auditable, and gate decisions are append-only — roles never re-run.",

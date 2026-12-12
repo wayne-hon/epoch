@@ -1,6 +1,5 @@
 /** Pre-market checklist and post-market review. */
 export const daily = {
-  "daily.eyebrow": "盘前 · 盘后",
   "daily.title": "每日工作流",
   "daily.subtitle": "盘前先过一遍清单，盘后把命中、偏差与明日约束落成一条可复查的记录。",
   "daily.updated": "更新于 {time}",

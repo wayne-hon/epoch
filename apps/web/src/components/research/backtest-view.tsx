@@ -72,13 +72,9 @@ export function BacktestView({ initialSymbol }: { initialSymbol?: string }) {
     <div className="page-shell py-8 lg:py-10">
       <header className="flex flex-wrap items-end justify-between gap-6">
         <div>
-          <div className="eyebrow">{t("research.eyebrow")}</div>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-[2.5rem]">
+          <h1 className="text-3xl font-semibold tracking-tight text-foreground sm:text-[2.5rem]">
             {t("research.title")}
           </h1>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-            {t("research.subtitle")}
-          </p>
         </div>
         <Badge variant="accent" className="h-6 gap-1.5 px-2.5">
           <FlaskConical className="size-3" /> {t("research.badge")}

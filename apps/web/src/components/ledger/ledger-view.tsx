@@ -39,13 +39,9 @@ export function LedgerView() {
     <div className="page-shell py-6 lg:py-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <div className="eyebrow">{t("ledger.eyebrow")}</div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t("ledger.title")}
           </h1>
-          <p className="mt-2 max-w-3xl text-xs leading-relaxed text-muted sm:text-sm">
-            {t("ledger.subtitle")}
-          </p>
         </div>
         <Badge variant="accent" className="h-6 shrink-0 gap-1.5 px-2.5">
           {t("ledger.badge")}

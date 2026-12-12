@@ -6,7 +6,6 @@
  * explain the gap instead of pretending there is no data.
  */
 export const usage = {
-  "usage.eyebrow": "Cost · attribution",
   "usage.title": "Usage report",
   "usage.subtitle":
     "Token spend across agent sessions with role attribution: measured and estimated usage stay on separate lines, so a budget risk is visible at a glance.",

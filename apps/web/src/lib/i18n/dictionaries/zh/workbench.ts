@@ -1,6 +1,5 @@
 /** Research workbench: signal table, toolbar and inspector. */
 export const workbench = {
-  "workbench.eyebrow": "研究域 · 信号",
   "workbench.title": "研究工作台",
   "workbench.subtitle": "密集信号表 + 检视器：今天看什么、为什么、还缺哪些证据。",
   "workbench.updated": "更新于 {time}",

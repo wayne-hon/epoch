@@ -5,7 +5,6 @@
  * aggregate makes a missing key a compile error.
  */
 export const risk = {
-  "risk.eyebrow": "RISK · KILL SWITCH",
   "risk.title": "Risk",
   "risk.subtitle":
     "Global kill switch, hard limits and the pre-trade check: freezing and resetting need a written reason and are audited; the check is a pure calculation that writes nothing and can be previewed repeatedly.",

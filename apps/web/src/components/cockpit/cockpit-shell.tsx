@@ -112,13 +112,9 @@ export function CockpitShell() {
     <div className="page-shell py-6 lg:py-8">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="eyebrow">{t("cockpit.eyebrow")}</div>
-          <h1 className="mt-1 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
             {t("cockpit.title")}
           </h1>
-          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
-            {t("cockpit.subtitle")}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">

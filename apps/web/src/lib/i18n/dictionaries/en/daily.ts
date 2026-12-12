@@ -1,6 +1,5 @@
 /** Pre-market checklist and post-market review. */
 export const daily = {
-  "daily.eyebrow": "Pre-market · Post-market",
   "daily.title": "Daily workflow",
   "daily.subtitle":
     "Walk the checklist before the open, then close the day with hits, misses and tomorrow's constraints on one reviewable record.",

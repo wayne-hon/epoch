@@ -49,13 +49,9 @@ export function ConfigView() {
     <div className="page-shell py-6 lg:py-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <div className="eyebrow">{t("system.config.eyebrow")}</div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t("system.config.title")}
           </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted">
-            {t("system.config.subtitle")}
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button

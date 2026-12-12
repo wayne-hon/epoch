@@ -1,6 +1,5 @@
 /** Backtest lab and validation workbench. */
 export const research = {
-  "validation.eyebrow": "Research & validation",
   "validation.title": "Validation workbench",
   "validation.subtitle":
     "Walk-forward validation on stored history: purged and embargoed folds, A-share frictions, Deflated Sharpe and PBO, plus a zero-alpha calibration that measures how much Sharpe this pipeline manufactures from noise.",
@@ -97,7 +96,6 @@ export const research = {
   "research.title": "Backtest lab",
   "research.subtitle":
     "Run a long-only SMA crossover on stored history with fees, slippage and board-lot rules.",
-  "research.eyebrow": "Research",
   "research.badge": "SMA crossover",
   "research.config.title": "Configuration",
   "research.config.meta": "Long only · daily bars",

@@ -9,7 +9,6 @@
  * still queued at the close.
  */
 export const cockpit = {
-  "cockpit.eyebrow": "情绪 · 涨停池",
   "cockpit.title": "观察台",
   "cockpit.subtitle":
     "指数快照、涨停/炸板/强势池与连板高度：必盈池为实时口径，日线推算作为降级底稿。",

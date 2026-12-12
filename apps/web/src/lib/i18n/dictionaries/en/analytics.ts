@@ -6,7 +6,6 @@
  * decomposition is always called approximate.
  */
 export const analytics = {
-  "analytics.eyebrow": "L5 · ATTRIBUTION / ALPHA DECAY",
   "analytics.title": "Attribution",
   "analytics.subtitle":
     'Turns the account\'s stored NAV series, latest portfolio snapshot and benchmark index closes into an answer to "where did the active return come from"; missing evidence shows 暂不可用 (unavailable) instead of a fabricated 0%.',

@@ -6,7 +6,6 @@
  * `dictionaries/en/index.ts` makes a missing translation a compile error.
  */
 export const cockpit = {
-  "cockpit.eyebrow": "Sentiment · Limit-up pools",
   "cockpit.title": "Cockpit",
   "cockpit.subtitle":
     "Index snapshot, limit-up / broken / strong pools and streak height: Biying pools are the realtime contract, daily-bar derivations stay as the labelled fallback.",

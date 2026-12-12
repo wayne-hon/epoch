@@ -1,6 +1,5 @@
 /** Research ledger: registered runs, audit trail and strategy lifecycle. */
 export const ledger = {
-  "ledger.eyebrow": "可复现性",
   "ledger.title": "研究账本",
   "ledger.subtitle":
     "登记过的每一次运行、每一次审计动作与策略状态，构成一条可复现、可追责的证据链：同样的配置、数据与种子，应当得到同样的结论。",

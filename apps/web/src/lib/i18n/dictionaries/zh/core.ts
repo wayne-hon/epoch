@@ -43,8 +43,6 @@ export const core = {
   "common.searching": "搜索中…",
   "common.feedDropped": "数据连接中断",
   "common.feedDroppedBody": "API 没有响应。请确认服务已在 4000 端口运行。",
-  "footer.tagline": "可组合的市场情报终端。行情来自实时数据源（必盈/同花顺），A 股以红涨绿跌显示。",
-  "footer.stack": "技术栈",
   "footer.rights": "© {year} Epoch",
   "auth.login.title": "欢迎回来",
   "auth.login.subtitle": "登录以访问自选与保存的研究。",
@@ -80,4 +78,9 @@ export const core = {
   "nav.risk": "风控",
   "nav.analytics": "归因",
   "nav.usage": "用量",
+  "nav.about": "关于 Epoch",
+  "about.title": "关于 Epoch",
+  "about.intro":
+    "Epoch 是一套面向 A 股研究的可组合市场情报终端：从行情、指标、回测，到验证、账本、模拟盘与 Agent 研究，全部运行在同一套类型化系统里。",
+  "about.sections": "产品地图",
 } as const;

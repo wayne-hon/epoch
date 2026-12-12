@@ -45,7 +45,6 @@ export const system = {
   "sources.emptyFilter": "没有匹配的数据源或接口",
   "sources.servesCapability": "提供能力",
   "sources.rankLabel": "优先级",
-  "system.config.eyebrow": "系统",
   "system.config.title": "系统配置",
   "system.config.subtitle":
     "环境变量型配置：数据源 API Key 与 Agent 大模型参数。各数据源的调用规则（日预算/最小间隔/并发）在「数据源」页面按源配置。密钥只写不读（回显末四位），保存到 .epoch/secret.json 并同步进程环境；数据源客户端与模型客户端在启动时快照配置，重启 API 后完全生效。",

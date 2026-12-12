@@ -162,13 +162,9 @@ export function WorkbenchShell() {
         <div className="min-w-0 flex-1">
           <header className="flex flex-wrap items-end justify-between gap-3 pb-3 pt-4">
             <div className="min-w-0">
-              <div className="eyebrow">{t("workbench.eyebrow")}</div>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
                 {t("workbench.title")}
               </h1>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
-                {t("workbench.subtitle")}
-              </p>
             </div>
             <div className="flex items-center gap-2 text-[10px] text-muted">
               {overview.data ? (

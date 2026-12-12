@@ -59,13 +59,9 @@ export function TeamView() {
     <div className="page-shell py-6 lg:py-8">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="eyebrow">{t("team.eyebrow")}</div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {t("team.title")}
           </h1>
-          <p className="mt-2 max-w-2xl text-xs leading-relaxed text-muted sm:text-sm">
-            {t("team.subtitle")}
-          </p>
         </div>
         <p className="max-w-full text-[10px] leading-relaxed text-faint sm:max-w-xs">
           {t("team.disclaimer")}

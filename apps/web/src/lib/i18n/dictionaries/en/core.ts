@@ -43,9 +43,6 @@ export const core = {
   "common.searching": "Searching…",
   "common.feedDropped": "The feed dropped",
   "common.feedDroppedBody": "The API did not respond. Is the server running on port 4000?",
-  "footer.tagline":
-    "A composable market intelligence terminal. Quotes come from live sources (Biying/Fuyao); A-shares use red-up, green-down.",
-  "footer.stack": "Stack",
   "footer.rights": "© {year} Epoch",
   "auth.login.title": "Welcome back",
   "auth.login.subtitle": "Sign in to access your watchlists and saved research.",
@@ -84,4 +81,9 @@ export const core = {
   "nav.risk": "Risk",
   "nav.analytics": "Attribution",
   "nav.usage": "Usage",
+  "nav.about": "About Epoch",
+  "about.title": "About Epoch",
+  "about.intro":
+    "Epoch is a composable market-intelligence terminal for A-share research: quotes, indicators, backtests, validation, the research ledger, paper trading and agent research all live in one typed system.",
+  "about.sections": "Product map",
 } as const;

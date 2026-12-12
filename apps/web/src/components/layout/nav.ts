@@ -68,6 +68,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { kind: "link", href: "/usage", key: "nav.usage" },
       { kind: "link", href: "/system/sources", key: "nav.sources" },
       { kind: "link", href: "/system/config", key: "nav.config" },
+      { kind: "link", href: "/about", key: "nav.about" },
       { kind: "docs", key: "common.apiDocs" },
     ],
   },
