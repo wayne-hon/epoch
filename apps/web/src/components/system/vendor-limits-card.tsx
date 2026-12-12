@@ -19,6 +19,7 @@ interface VendorLimitRow {
 async function fetchVendorLimits(): Promise<VendorLimitRow[]> {
   const response = await fetch(`${API_URL}/api/v1/datasource/vendor-limits`, {
     cache: "no-store",
+    credentials: "include",
   });
   if (!response.ok) throw await apiError(response);
   return ((await response.json()) as { vendors: VendorLimitRow[] }).vendors;
@@ -29,6 +30,7 @@ async function saveVendorLimits(
 ): Promise<{ restartRequired: boolean }> {
   const response = await fetch(`${API_URL}/api/v1/datasource/vendor-limits`, {
     method: "PUT",
+    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ vendors: values }),
   });

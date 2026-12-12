@@ -22,6 +22,7 @@ export interface SystemConfigView {
 export async function getSystemConfig(): Promise<SystemConfigView> {
   return await fetchJson<SystemConfigView>(`${API_URL}/api/v1/system/config`, {
     cache: "no-store",
+    credentials: "include",
   });
 }
 
@@ -34,6 +35,7 @@ export async function saveSystemConfig(
     config: SystemConfigView;
   }>(`${API_URL}/api/v1/system/config`, {
     method: "PUT",
+    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ values }),
   });
@@ -46,6 +48,7 @@ export async function fetchModelCatalogApi(input: {
 }): Promise<string[]> {
   const response = await fetch(`${API_URL}/api/v1/system/models`, {
     method: "POST",
+    credentials: "include",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
   });
