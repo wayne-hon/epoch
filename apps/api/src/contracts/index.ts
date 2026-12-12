@@ -10,6 +10,7 @@ export { ApiErrorSchema } from "@epoch/core";
 export * from "./account";
 export * from "./analytics";
 export * from "./audit";
+export * from "./automations";
 export * from "./datasource";
 export * from "./datasource-overview";
 export * from "./instruments";

@@ -1,7 +1,8 @@
 "use client";
 
 import { cn, Skeleton } from "@epoch/ui";
-import { MessageSquarePlus } from "lucide-react";
+import { CalendarClock, MessageSquarePlus } from "lucide-react";
+import Link from "next/link";
 import type { AgentSession } from "@/lib/agent";
 import { useI18n } from "@/lib/i18n";
 
@@ -28,6 +29,13 @@ export function SessionSidebar({
 
   return (
     <aside className={cn("flex min-h-0 flex-col gap-1.5", className)}>
+      <Link
+        href="/agent/automations"
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded border border-border/70 px-2 text-[10px] text-muted transition-colors hover:border-border-strong hover:text-foreground"
+      >
+        <CalendarClock className="size-3" />
+        {t("agent.automations.title")}
+      </Link>
       <button
         type="button"
         onClick={onNew}

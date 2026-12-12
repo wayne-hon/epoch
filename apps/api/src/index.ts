@@ -19,6 +19,7 @@ import { serve } from "@hono/node-server";
 import { createAgentProvider } from "./agent/provider";
 import { AgentService } from "./agent/service";
 import { createApp } from "./app";
+import { startAutomationScheduler } from "./automations/service";
 import { atomicReportWriter, createProbeScheduler } from "./datasource/scheduler";
 import {
   createSnapshotScheduler,
@@ -131,6 +132,19 @@ logger.info(
     ? "agent using deterministic demo provider"
     : "agent provider ready",
 );
+
+const stopAutomationScheduler =
+  process.env.AUTOMATIONS_ENABLED === "0"
+    ? null
+    : startAutomationScheduler({
+        db: database.db,
+        cache,
+        agent,
+        logger,
+      });
+if (stopAutomationScheduler === null) {
+  logger.info({}, "agent automation scheduler disabled (AUTOMATIONS_ENABLED=0)");
+}
 
 const app = createApp({
   db: database.db,
@@ -399,6 +413,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(mapRefresh);
   stopProbeScheduler?.();
   stopSnapshotScheduler?.();
+  stopAutomationScheduler?.();
   jobsScheduler.stop();
   server.close();
   await database.close();

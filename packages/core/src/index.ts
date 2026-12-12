@@ -6,6 +6,7 @@
  * edge workers and tests.
  */
 
+export * from "./automations";
 export * from "./backtest";
 export * from "./daily";
 export * from "./indicators";

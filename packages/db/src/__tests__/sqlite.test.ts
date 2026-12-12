@@ -54,6 +54,7 @@ describe("sqlite baseline migration", () => {
       const domainTables = [
         "accounts",
         "agent_compactions",
+        "agent_automations",
         "agent_messages",
         "agent_presets",
         "agent_sessions",
@@ -109,7 +110,7 @@ describe("sqlite baseline migration", () => {
       // (unique day/book + asOf + created) + 3 inline UNIQUE constraints
       // (`users.email`, `sessions.token`, `instruments.symbol`).
       // One more than before the read model: its `latest_ts` index.
-      expect(indexes).toHaveLength(69);
+      expect(indexes).toHaveLength(71);
       for (const index of [
         "agent_usage_events_created_idx",
         "agent_usage_events_run_idx",

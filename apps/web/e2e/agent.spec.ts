@@ -124,4 +124,38 @@ test.describe("agent", () => {
       timeout: 30_000,
     });
   });
+
+  test("creates daily and condition automations from the agent sidebar", async ({ page }) => {
+    const email = `agent-automations+${Date.now()}@epoch.dev`;
+    await page.goto("/signup");
+    await page.getByLabel("Name").fill("Automation Tester");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill("epoch-demo-123");
+    await page.getByRole("button", { name: /Create account/ }).click();
+    await expect(page).toHaveURL("/", { timeout: 15_000 });
+
+    await page.goto("/agent");
+    await page.getByRole("link", { name: "Automations" }).click();
+    await expect(page).toHaveURL(/\/agent\/automations/, { timeout: 10_000 });
+    await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible();
+
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Name").fill("Pre-market briefing");
+    await page.getByLabel("Prompt sent to the agent").fill("Write the pre-market briefing.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Automation created")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Pre-market briefing")).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("Pre-market briefing")).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole("button", { name: "New task" }).click();
+    await page.getByLabel("Name").fill("Move alert");
+    await page.getByRole("button", { name: "Condition trigger" }).click();
+    await page.getByLabel("Symbol", { exact: true }).fill("600519.SH");
+    await page.getByLabel("Threshold").fill("1500");
+    await page.getByLabel("Prompt sent to the agent").fill("Check the move.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Move alert")).toBeVisible({ timeout: 10_000 });
+  });
 });

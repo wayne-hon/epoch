@@ -1,3 +1,4 @@
+import { registerAutomationRoutes } from "./agent/automations";
 import { registerEventRoutes } from "./agent/events";
 import { registerPresetRoutes } from "./agent/presets";
 import { registerSessionRoutes } from "./agent/sessions";
@@ -19,7 +20,8 @@ import type { ApiApp, Schema } from "./types";
  * stream is registered last, exactly as before the split.
  */
 export function registerAgentRoutes<S extends Schema, B extends string>(app: ApiApp<S, B>) {
-  const withPresets = registerPresetRoutes(app);
+  const withAutomations = registerAutomationRoutes(app);
+  const withPresets = registerPresetRoutes(withAutomations);
   const withSessions = registerSessionRoutes(withPresets);
   const withUsage = registerUsageRoutes(withSessions);
   const withTeam = registerTeamRoutes(withUsage);

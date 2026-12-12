@@ -4,6 +4,7 @@ export * from "./auction";
 export * from "./auction-book";
 export * from "./audit";
 export * from "./auth";
+export * from "./automations";
 export * from "./candles";
 export * from "./daily";
 export * from "./daily_read_model";

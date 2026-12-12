@@ -6,6 +6,7 @@ export {
 } from "./client";
 export { loadRootEnv } from "./load-env";
 export * from "./repositories/agent";
+export * from "./repositories/agent-automations";
 export * from "./repositories/agent-presets";
 export * from "./repositories/agent-usage";
 export * from "./repositories/auction";

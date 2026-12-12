@@ -272,6 +272,23 @@ export const OPENAPI_ZH: OpenApiText = {
     validateExperiment: {
       summary: "运行实验验证并把本次运行登记为试验",
     },
+    listAgentAutomations: {
+      summary: "列出 Agent 自动化任务（每日定时与行情条件触发）",
+    },
+    createAgentAutomation: {
+      summary: "创建每日定时或行情条件触发的 Agent 自动化任务",
+      description:
+        "`kind=schedule` 需要 `schedule.time`（本地 HH:MM），每天最多触发一次；`kind=condition` 需要标的与价格/涨跌幅阈值，仅在条件由假转真时触发。触发后按提示词与模式启动一个 Agent 会话。",
+    },
+    updateAgentAutomation: {
+      summary: "更新 Agent 自动化任务",
+    },
+    deleteAgentAutomation: {
+      summary: "删除 Agent 自动化任务",
+    },
+    runAgentAutomation: {
+      summary: "立即运行自动化任务（创建一个 Agent 会话）",
+    },
     appendExperimentTrial: {
       summary: "向实验追加一条试验（服务端分配 seq）",
       description:
