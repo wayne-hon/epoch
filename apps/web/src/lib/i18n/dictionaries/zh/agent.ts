@@ -147,6 +147,8 @@ export const agent = {
   "agentManage.paramsHint": "调用时与模型参数合并，模型显式给出时以模型为准",
   "agentManage.paramEmpty": "未设置",
   "agentManage.paramUndefined": "默认",
+  "agent.settings": "Agent 设置",
+  "agent.panels.back": "返回对话",
   "agent.automations.title": "自动化任务",
   "agent.automations.subtitle": "每天定时或行情条件触发时，自动启动一次 Agent 分析。",
   "agent.automations.new": "新建任务",

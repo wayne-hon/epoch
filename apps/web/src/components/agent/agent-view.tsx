@@ -3,8 +3,7 @@
 import type { AgentEvent, AgentMessage, AssistantMessage } from "@epoch/agent";
 import { Button, Card, cn, Skeleton } from "@epoch/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, Minimize2, Plus, Settings2, X } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { ArrowLeft, CalendarClock, CircleAlert, Minimize2, Plus, Settings2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AgentSession,
@@ -22,6 +21,8 @@ import { createAgentSessionWithPreset, listAgentPresets } from "@/lib/agent-pres
 import { ApiClientError } from "@/lib/api";
 import { localizeApiError } from "@/lib/api-error";
 import { type TranslationKey, useI18n } from "@/lib/i18n";
+import { AgentManageView } from "./agent-manage-view";
+import { AutomationsView } from "./automations-view";
 import { Composer } from "./composer";
 import { MessageList } from "./message-list";
 import { SessionSidebar } from "./session-sidebar";
@@ -88,8 +89,8 @@ export function AgentView({ variant = "page" }: { variant?: "page" | "dock" }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [tab, setTab] = useState<"chat" | "trace">("chat");
+  const [panel, setPanel] = useState<"chat" | "automations" | "settings">("chat");
   const [presetId, setPresetId] = useState("standard");
-  const router = useRouter();
   const presetsQuery = useQuery({ queryKey: ["agent-presets"], queryFn: listAgentPresets });
 
   const esRef = useRef<EventSource | null>(null);
@@ -185,6 +186,7 @@ export function AgentView({ variant = "page" }: { variant?: "page" | "dock" }) {
       bootstrapPromise = null;
       esRef.current?.close();
       setSession({ ...created, messages: [] });
+      setPanel("chat");
       setMessages([]);
       setStreaming(null);
       setLiveRuns({});
@@ -206,6 +208,7 @@ export function AgentView({ variant = "page" }: { variant?: "page" | "dock" }) {
       bootstrapPromise = null;
       esRef.current?.close();
       setSession(detail);
+      setPanel("chat");
       setMessages(detail.messages);
       setRunning(detail.running);
       setStreaming(null);
@@ -308,118 +311,160 @@ export function AgentView({ variant = "page" }: { variant?: "page" | "dock" }) {
             loading={sessionsQuery.isPending}
             onNew={() => void newSession()}
             onSelect={(id) => void selectSession(id)}
+            activePanel={panel}
+            onOpenAutomations={() => setPanel("automations")}
+            onOpenSettings={() => setPanel("settings")}
           />
         ) : null}
 
         <Card className="flex h-full min-h-0 flex-col overflow-hidden p-0">
-          <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-2 py-1">
-            <div
-              role="tablist"
-              aria-label={t("agent.title")}
-              className="flex items-center gap-0.5 rounded-md border border-border/70 bg-surface/60 p-0.5"
-            >
-              {(["chat", "trace"] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === value}
-                  onClick={() => setTab(value)}
-                  className={cn(
-                    "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
-                    tab === value
-                      ? "bg-panel text-foreground shadow-sm"
-                      : "text-muted hover:text-foreground",
-                  )}
-                >
-                  {t(value === "chat" ? "agent.tabs.chat" : "agent.tabs.trace")}
-                </button>
-              ))}
-            </div>
-
-            <select
-              value={presetId}
-              onChange={(event) => setPresetId(event.target.value)}
-              aria-label={t("agent.preset.mode")}
-              className="h-5 rounded border border-border/70 bg-surface px-1 text-[9px] text-foreground"
-            >
-              {presetsQuery.data?.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => router.push("/agent/manage")}
-              aria-label={t("agent.preset.manage")}
-              title={t("agent.preset.manage")}
-              className="grid size-5 place-items-center rounded border border-border/70 text-muted transition-colors hover:text-foreground"
-            >
-              <Settings2 className="size-2.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void newSession()}
-              aria-label={t("agent.new")}
-              title={t("agent.new")}
-              className="grid size-5 place-items-center rounded border border-border/70 text-muted transition-colors hover:text-foreground"
-            >
-              <Plus className="size-2.5" />
-            </button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => void compact()}
-              disabled={!ready || running || visibleMessages.length < 3}
-              aria-label={t("agent.compactTitle")}
-              title={t("agent.compactTitle")}
-            >
-              <Minimize2 className="size-3" />
-            </Button>
-
-            <span className="ml-auto truncate text-[9px] text-faint">
-              {session?.title && session.title !== "New analysis" ? session.title : ""}
-            </span>
-          </div>
-          {tab === "chat" ? (
+          {panel === "chat" ? (
             <>
-              <div
-                ref={scrollRef}
-                onScroll={() => {
-                  const element = scrollRef.current;
-                  if (!element) return;
-                  stickRef.current =
-                    element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-                }}
-                className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
-              >
-                {!ready ? (
-                  <div className="space-y-3">
-                    <Skeleton className="h-12 w-2/3" />
-                    <Skeleton className="h-20 w-full" />
-                  </div>
-                ) : visibleMessages.length === 0 && !streaming ? (
-                  <EmptyState onAsk={(prompt) => void send(prompt)} />
-                ) : (
-                  <MessageList messages={messages} streaming={streaming} liveRuns={liveRuns} />
-                )}
-              </div>
+              <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-2 py-1">
+                <div
+                  role="tablist"
+                  aria-label={t("agent.title")}
+                  className="flex items-center gap-0.5 rounded-md border border-border/70 bg-surface/60 p-0.5"
+                >
+                  {(["chat", "trace"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === value}
+                      onClick={() => setTab(value)}
+                      className={cn(
+                        "rounded px-2 py-0.5 text-[10px] font-medium transition-colors",
+                        tab === value
+                          ? "bg-panel text-foreground shadow-sm"
+                          : "text-muted hover:text-foreground",
+                      )}
+                    >
+                      {t(value === "chat" ? "agent.tabs.chat" : "agent.tabs.trace")}
+                    </button>
+                  ))}
+                </div>
 
-              <Composer
-                value={input}
-                onChange={setInput}
-                onSend={() => void send()}
-                onStop={() => void stop()}
-                running={running}
-                disabled={!ready || !session}
-                notice={notice}
-              />
+                <select
+                  value={presetId}
+                  onChange={(event) => setPresetId(event.target.value)}
+                  aria-label={t("agent.preset.mode")}
+                  className="h-5 rounded border border-border/70 bg-surface px-1 text-[9px] text-foreground"
+                >
+                  {presetsQuery.data?.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setPanel("automations")}
+                  aria-label={t("agent.automations.title")}
+                  title={t("agent.automations.title")}
+                  className="grid size-5 place-items-center rounded border border-border/70 text-muted transition-colors hover:text-foreground lg:hidden"
+                >
+                  <CalendarClock className="size-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanel("settings")}
+                  aria-label={t("agent.settings")}
+                  title={t("agent.settings")}
+                  className="grid size-5 place-items-center rounded border border-border/70 text-muted transition-colors hover:text-foreground lg:hidden"
+                >
+                  <Settings2 className="size-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void newSession()}
+                  aria-label={t("agent.new")}
+                  title={t("agent.new")}
+                  className="grid size-5 place-items-center rounded border border-border/70 text-muted transition-colors hover:text-foreground"
+                >
+                  <Plus className="size-2.5" />
+                </button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => void compact()}
+                  disabled={!ready || running || visibleMessages.length < 3}
+                  aria-label={t("agent.compactTitle")}
+                  title={t("agent.compactTitle")}
+                >
+                  <Minimize2 className="size-3" />
+                </Button>
+
+                <span className="ml-auto truncate text-[9px] text-faint">
+                  {session?.title && session.title !== "New analysis" ? session.title : ""}
+                </span>
+              </div>
+              {tab === "chat" ? (
+                <>
+                  <div
+                    ref={scrollRef}
+                    onScroll={() => {
+                      const element = scrollRef.current;
+                      if (!element) return;
+                      stickRef.current =
+                        element.scrollHeight - element.scrollTop - element.clientHeight < 80;
+                    }}
+                    className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+                  >
+                    {!ready ? (
+                      <div className="space-y-3">
+                        <Skeleton className="h-12 w-2/3" />
+                        <Skeleton className="h-20 w-full" />
+                      </div>
+                    ) : visibleMessages.length === 0 && !streaming ? (
+                      <EmptyState onAsk={(prompt) => void send(prompt)} />
+                    ) : (
+                      <MessageList messages={messages} streaming={streaming} liveRuns={liveRuns} />
+                    )}
+                  </div>
+
+                  <Composer
+                    value={input}
+                    onChange={setInput}
+                    onSend={() => void send()}
+                    onStop={() => void stop()}
+                    running={running}
+                    disabled={!ready || !session}
+                    notice={notice}
+                  />
+                </>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <TraceView messages={messages} liveRuns={liveRuns} streaming={streaming} />
+                </div>
+              )}
             </>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <TraceView messages={messages} liveRuns={liveRuns} streaming={streaming} />
-            </div>
+            <>
+              <div className="flex shrink-0 items-center border-b border-border/60 px-2 py-1">
+                <button
+                  type="button"
+                  onClick={() => setPanel("chat")}
+                  className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] text-muted transition-colors hover:text-foreground"
+                >
+                  <ArrowLeft className="size-3" />
+                  {t("agent.panels.back")}
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {panel === "automations" ? (
+                  <AutomationsView
+                    embedded
+                    onOpenSession={(id) => {
+                      setPanel("chat");
+                      void selectSession(id);
+                    }}
+                  />
+                ) : (
+                  <AgentManageView embedded />
+                )}
+              </div>
+            </>
           )}
         </Card>
       </div>

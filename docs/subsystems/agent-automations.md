@@ -1,10 +1,11 @@
 # Agent 自动化任务
 
-Agent 页面左侧栏顶部的「自动化任务」入口（`/agent/automations`）：把一次 Agent 分析变成
-**每天定时触发**或**行情条件触发**的任务。触发时按任务保存的提示词与专家模式新建一个
-Agent 会话并立即开始运行。
+Agent 页面左侧栏顶部的「自动化任务」入口：把一次 Agent 分析变成**每天定时触发**或
+**行情条件触发**的任务。点击入口后在右侧对话面板内直接切换展示，不跳转路由；
+同一区域的「Agent 设置」也复用这套面板切换。触发时按任务保存的提示词与专家模式新建
+一个 Agent 会话并立即开始运行。
 
-![自动化任务](../assets/screenshots/agent-automations.png)
+![自动化任务](../assets/screenshots/agent-panel-automations.png)
 
 ## 触发类型
 
@@ -41,6 +42,12 @@ lastError / conditionArmed`。
 | `POST`   | `/api/v1/agent/automations/{id}/run` | 立即运行一次                |
 
 所有端点按会话用户隔离；未启用认证的本地/测试环境以 `null` 属主运行。
+
+## 界面入口
+
+- Agent 页左侧栏（`/agent`）顶部：「自动化任务」「Agent 设置」；点击后在主面板内切换，
+  URL 保持不变，`返回对话` 回到聊天；
+- 直达页 `/agent/automations`、`/agent/manage` 仍保留（分享链接/书签可用）。
 
 ## 测试
 

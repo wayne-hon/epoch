@@ -106,7 +106,13 @@ function statusTone(status: Automation["lastStatus"]): string {
   }
 }
 
-export function AutomationsView() {
+export function AutomationsView({
+  embedded = false,
+  onOpenSession,
+}: {
+  embedded?: boolean;
+  onOpenSession?: (id: string) => void;
+} = {}) {
   const { t, formatDate } = useI18n();
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -204,6 +210,10 @@ export function AutomationsView() {
   }
 
   function openSession(id: string): void {
+    if (onOpenSession !== undefined) {
+      onOpenSession(id);
+      return;
+    }
     window.localStorage.setItem(SESSION_STORAGE_KEY, id);
     router.push("/agent");
   }
@@ -211,16 +221,24 @@ export function AutomationsView() {
   const automations = automationsQuery.data ?? [];
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 p-3">
+    <div
+      className={
+        embedded
+          ? "flex min-h-0 flex-col gap-3 p-3"
+          : "mx-auto flex w-full max-w-5xl flex-col gap-3 p-3"
+      }
+    >
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <Link
-            href="/agent"
-            className="inline-flex items-center gap-1 text-[10px] text-faint transition-colors hover:text-foreground"
-          >
-            <ArrowLeft className="size-3" />
-            Agent
-          </Link>
+          {embedded ? null : (
+            <Link
+              href="/agent"
+              className="inline-flex items-center gap-1 text-[10px] text-faint transition-colors hover:text-foreground"
+            >
+              <ArrowLeft className="size-3" />
+              Agent
+            </Link>
+          )}
           <h1 className="mt-1 text-base font-semibold text-foreground">
             {t("agent.automations.title")}
           </h1>

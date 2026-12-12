@@ -17,8 +17,8 @@ test.describe("agent", () => {
 
     await page.goto("/agent");
     await expect(page.getByRole("tab", { name: "Chat" })).toBeVisible({ timeout: 20_000 });
-    await page.getByRole("button", { name: "Manage modes" }).click();
-    await expect(page).toHaveURL(/\/agent\/manage/, { timeout: 10_000 });
+    await page.getByRole("button", { name: "Agent settings" }).click();
+    await expect(page).not.toHaveURL(/\/agent\/manage/, { timeout: 10_000 });
     await expect(page.getByRole("heading", { name: "Agent tool manager" })).toBeVisible();
     await expect(page.getByRole("switch").first()).toBeVisible({ timeout: 10_000 });
 
@@ -135,8 +135,8 @@ test.describe("agent", () => {
     await expect(page).toHaveURL("/", { timeout: 15_000 });
 
     await page.goto("/agent");
-    await page.getByRole("link", { name: "Automations" }).click();
-    await expect(page).toHaveURL(/\/agent\/automations/, { timeout: 10_000 });
+    await page.getByRole("button", { name: "Automations" }).click();
+    await expect(page).not.toHaveURL(/\/agent\/automations/, { timeout: 10_000 });
     await expect(page.getByRole("heading", { name: "Automations" })).toBeVisible();
 
     await page.getByRole("button", { name: "New task" }).click();
@@ -147,6 +147,7 @@ test.describe("agent", () => {
     await expect(page.getByText("Pre-market briefing")).toBeVisible();
 
     await page.reload();
+    await page.getByRole("button", { name: "Automations" }).click();
     await expect(page.getByText("Pre-market briefing")).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "New task" }).click();

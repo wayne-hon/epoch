@@ -1,8 +1,7 @@
 "use client";
 
 import { cn, Skeleton } from "@epoch/ui";
-import { CalendarClock, MessageSquarePlus } from "lucide-react";
-import Link from "next/link";
+import { CalendarClock, MessageSquarePlus, Settings2 } from "lucide-react";
 import type { AgentSession } from "@/lib/agent";
 import { useI18n } from "@/lib/i18n";
 
@@ -13,6 +12,9 @@ export function SessionSidebar({
   loading,
   onNew,
   onSelect,
+  activePanel,
+  onOpenAutomations,
+  onOpenSettings,
   className,
 }: {
   sessions: AgentSession[];
@@ -20,6 +22,9 @@ export function SessionSidebar({
   loading?: boolean;
   onNew: () => void;
   onSelect: (id: string) => void;
+  activePanel: "chat" | "automations" | "settings";
+  onOpenAutomations: () => void;
+  onOpenSettings: () => void;
   className?: string;
 }) {
   const { t, formatDate } = useI18n();
@@ -29,13 +34,34 @@ export function SessionSidebar({
 
   return (
     <aside className={cn("flex min-h-0 flex-col gap-1.5", className)}>
-      <Link
-        href="/agent/automations"
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded border border-border/70 px-2 text-[10px] text-muted transition-colors hover:border-border-strong hover:text-foreground"
+      <button
+        type="button"
+        onClick={onOpenAutomations}
+        aria-pressed={activePanel === "automations"}
+        className={cn(
+          "flex h-7 shrink-0 items-center gap-1.5 rounded border px-2 text-left text-[10px] transition-colors",
+          activePanel === "automations"
+            ? "border-border-strong bg-panel/80 text-foreground"
+            : "border-border/70 text-muted hover:border-border-strong hover:text-foreground",
+        )}
       >
         <CalendarClock className="size-3" />
         {t("agent.automations.title")}
-      </Link>
+      </button>
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        aria-pressed={activePanel === "settings"}
+        className={cn(
+          "flex h-7 shrink-0 items-center gap-1.5 rounded border px-2 text-left text-[10px] transition-colors",
+          activePanel === "settings"
+            ? "border-border-strong bg-panel/80 text-foreground"
+            : "border-border/70 text-muted hover:border-border-strong hover:text-foreground",
+        )}
+      >
+        <Settings2 className="size-3" />
+        {t("agent.settings")}
+      </button>
       <button
         type="button"
         onClick={onNew}

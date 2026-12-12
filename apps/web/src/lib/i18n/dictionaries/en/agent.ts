@@ -153,6 +153,8 @@ export const agent = {
   "agentManage.paramsHint": "Merged under the model's arguments; model values win",
   "agentManage.paramEmpty": "Not set",
   "agentManage.paramUndefined": "Default",
+  "agent.settings": "Agent settings",
+  "agent.panels.back": "Back to chat",
   "agent.automations.title": "Automations",
   "agent.automations.subtitle":
     "Start an agent analysis on a daily clock or when a market condition fires.",
