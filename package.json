@@ -1,6 +1,6 @@
 {
   "name": "epoch",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Epoch — a composable market intelligence platform.",
@@ -16,6 +16,8 @@
     "lint": "biome check . && node scripts/check-docs.mjs",
     "lint:fix": "biome check --write .",
     "docs:check": "node scripts/check-docs.mjs",
+    "docs:sync": "node scripts/check-docs.mjs --sync",
+    "docs:impact": "node scripts/check-docs.mjs --impact",
     "format": "biome format --write .",
     "db:generate": "pnpm --filter @epoch/db db:generate",
     "db:migrate": "pnpm --filter @epoch/db db:migrate",

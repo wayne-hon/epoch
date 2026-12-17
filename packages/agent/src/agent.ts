@@ -2,6 +2,8 @@ import { type CompactionConfig, compactMessages, shouldCompact } from "./compact
 import {
   createId,
   convertToLlm as defaultConvertToLlm,
+  estimateMessagesTokens,
+  summaryMessage,
   systemMessage,
   toolResultMessage,
   truncate,
@@ -94,7 +96,18 @@ interface ToolOutcome {
 export class Agent {
   readonly id: string;
 
-  private readonly model: Model;
+  private model: Model;
+  private compactRequested = false;
+
+  selectModel(id: string, effort: Model["effort"] = "auto") {
+    if (this.activeRun) throw new Error("Cannot change a running model");
+    this.model = { ...this.model, id, effort };
+  }
+
+  requestCompaction() {
+    if (!this.activeRun || !this.summarize) throw new Error("Compaction unavailable");
+    this.compactRequested = true;
+  }
   private readonly tools: AgentTool[];
   private readonly streamFn: AgentOptions["streamFn"];
   private readonly convertToLlm: NonNullable<AgentOptions["convertToLlm"]>;
@@ -105,6 +118,8 @@ export class Agent {
   private readonly compaction: CompactionConfig;
   private readonly autoCompact: boolean;
   private readonly toolExecution: "sequential" | "parallel";
+  private readonly maxParallelTools: number;
+  private readonly maxToolCallsPerTurn: number;
   private readonly maxTurns: number;
   private readonly toolTimeoutMs: number;
 
@@ -132,6 +147,11 @@ export class Agent {
     this.compaction = options.compaction ?? {};
     this.autoCompact = options.autoCompact ?? true;
     this.toolExecution = options.toolExecution ?? "parallel";
+    this.maxParallelTools = options.maxParallelTools ?? 4;
+    this.maxToolCallsPerTurn = options.maxToolCallsPerTurn ?? 32;
+    for (const limit of [this.maxParallelTools, this.maxToolCallsPerTurn]) {
+      if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Invalid tool limit");
+    }
     this.maxTurns = options.maxTurns ?? 8;
     this.toolTimeoutMs = options.toolTimeoutMs ?? 30_000;
 
@@ -204,7 +224,7 @@ export class Agent {
   }
 
   hasQueuedInput(): boolean {
-    return this.steeringQueue.hasItems();
+    return this.steeringQueue.hasItems() || this.followUpQueue.hasItems();
   }
 
   abort(): void {
@@ -213,6 +233,30 @@ export class Agent {
 
   waitForIdle(): Promise<void> {
     return this.activeRun?.promise ?? Promise.resolve();
+  }
+
+  /** Cross-session-day checkpoint. Never replay previous prompts as today's instructions. */
+  async rollover(summary: string) {
+    if (this.activeRun || this.hasQueuedInput() || !summary.trim())
+      throw Error("Cannot checkpoint this session");
+    const before = this.messages;
+    if (!before.some((m) => m.role === "user")) return;
+    const tokensBefore = estimateMessagesTokens(before);
+    const system = before.filter((m) => m.role === "system");
+    const messages = [...system, summaryMessage(summary, tokensBefore)];
+    await this.emit({ type: "compaction_start", reason: "manual" });
+    try {
+      await this.emit({
+        type: "compaction_end",
+        summary,
+        tokensBefore,
+        messagesSummarized: before.length - system.length,
+        messages,
+      });
+    } catch (error) {
+      this.messages = before;
+      throw error;
+    }
   }
 
   /** Replace older messages with a summary. Emits compaction events. */
@@ -276,6 +320,9 @@ export class Agent {
     } catch (error) {
       await this.emitFailure(error, controller.signal.aborted);
     } finally {
+      // Queued instructions belong to this run, even after cancellation or failure.
+      this.compactRequested = false;
+      this.clearQueues();
       this.isStreaming = false;
       this.streamingMessage = undefined;
       this.pendingToolCalls = new Set();
@@ -319,8 +366,14 @@ export class Agent {
 
       await this.emit({ type: "turn_end", message, toolResults });
 
-      if (message.stopReason === "error" || message.stopReason === "aborted") break;
+      if (signal.aborted || message.stopReason === "error" || message.stopReason === "aborted")
+        break;
 
+      // Compact only after every call has a result in the transcript.
+      if (this.compactRequested) {
+        this.compactRequested = false;
+        await this.compact("auto", signal);
+      }
       const steering = this.steeringQueue.drain();
       if (steering.length > 0) {
         await this.emit({ type: "turn_start" });
@@ -404,21 +457,26 @@ export class Agent {
           break;
         }
         await this.applyStreamEvent(event, message, toolStates, update, finalizeToolCall);
-        if (message.stopReason === "error" || message.stopReason === "aborted") break;
+        if (event.type === "done" || event.type === "error") break;
       }
     } catch (error) {
       message.stopReason = signal.aborted ? "aborted" : "error";
       message.errorMessage = error instanceof Error ? error.message : String(error);
     }
 
-    for (const index of toolStates.keys()) await finalizeToolCall(index);
-
     if (message.stopReason === "pending" && signal.aborted) {
       message.stopReason = "aborted";
       message.errorMessage = "Operation aborted";
     }
     if (message.stopReason === "pending") {
-      message.stopReason = hasToolCalls(message) ? "toolUse" : "stop";
+      message.stopReason = "error";
+      message.errorMessage = "Model stream ended before completion";
+    }
+    if (message.stopReason === "error" || message.stopReason === "aborted") {
+      // Never replay an orphaned tool call without a corresponding tool result.
+      message.content = message.content.filter((part) => part.type !== "toolCall");
+    } else {
+      for (const index of toolStates.keys()) await finalizeToolCall(index);
     }
     if (message.stopReason === "stop" && hasToolCalls(message)) {
       message.stopReason = "toolUse";
@@ -460,6 +518,17 @@ export class Agent {
       }
 
       case "tool_call_start": {
+        if (toolStates.size >= this.maxToolCallsPerTurn) {
+          throw new Error(`Tool call limit exceeded (${this.maxToolCallsPerTurn})`);
+        }
+        if (
+          !event.id.trim() ||
+          !event.name.trim() ||
+          toolStates.has(event.index) ||
+          [...toolStates.values()].some((state) => state.content.id === event.id)
+        ) {
+          throw new Error("Invalid or duplicate tool call");
+        }
         const content: ToolCallContent = {
           type: "toolCall",
           id: event.id,
@@ -478,7 +547,7 @@ export class Agent {
 
       case "tool_call_delta": {
         const state = toolStates.get(event.index);
-        if (!state) break;
+        if (!state || state.ended) throw new Error("Unexpected tool call fragment");
         state.rawArguments += event.argumentsDelta;
         await update({
           type: "tool_call_delta",
@@ -490,7 +559,7 @@ export class Agent {
 
       case "tool_call_end": {
         const state = toolStates.get(event.index);
-        if (!state) break;
+        if (!state || state.ended) throw new Error("Unexpected tool call fragment");
         state.rawArguments = event.arguments || state.rawArguments;
         await finalizeToolCall(event.index);
         break;
@@ -576,31 +645,33 @@ export class Agent {
       return this.appendToolResults(outcomes);
     }
 
-    const outcomes: Array<ToolOutcome | (() => Promise<ToolOutcome>)> = [];
-
-    for (const call of calls) {
-      await this.emit({
-        type: "tool_execution_start",
-        toolCallId: call.id,
-        toolName: call.name,
-        args: call.arguments,
-      });
-      const preparation = await this.prepareToolCall(call, signal);
-      if (preparation.kind === "failed") {
-        const outcome = this.outcomeFromFailure(preparation);
+    // Check permissions serially. A queued tool should not appear to be running
+    // until it acquires a worker slot. Results are persisted in source order.
+    const preparations: Preparation[] = [];
+    for (const call of calls) preparations.push(await this.prepareToolCall(call, signal));
+    const ordered: ToolOutcome[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < preparations.length) {
+        const index = next++;
+        const preparation = preparations[index]!;
+        const { call } = preparation;
+        await this.emit({
+          type: "tool_execution_start",
+          toolCallId: call.id,
+          toolName: call.name,
+          args: call.arguments,
+        });
+        const outcome =
+          preparation.kind === "failed"
+            ? this.outcomeFromFailure(preparation)
+            : await this.executePreparedToolCall(preparation, signal);
         await this.emitToolEnd(outcome);
-        outcomes.push(outcome);
-        continue;
+        ordered[index] = outcome;
       }
-      outcomes.push(async () => {
-        const outcome = await this.executePreparedToolCall(preparation, signal);
-        await this.emitToolEnd(outcome);
-        return outcome;
-      });
-    }
-
-    const ordered = await Promise.all(
-      outcomes.map((outcome) => (typeof outcome === "function" ? outcome() : outcome)),
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(this.maxParallelTools, preparations.length) }, worker),
     );
     return this.appendToolResults(ordered);
   }
@@ -630,7 +701,9 @@ export class Agent {
       };
     }
 
-    const parsed = tool.parameters.safeParse(call.arguments);
+    const parsed = tool.parameters.safeParse(
+      tool.defaultArgs ? { ...tool.defaultArgs, ...call.arguments } : call.arguments,
+    );
     if (!parsed.success) {
       return {
         kind: "failed",
@@ -682,7 +755,9 @@ export class Agent {
     const started = performance.now();
     let acceptingUpdates = true;
     const updates: Promise<void>[] = [];
-    const timeout = AbortSignal.timeout(this.toolTimeoutMs);
+    const timeoutMs = preparation.tool.timeoutMs ?? this.toolTimeoutMs;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const timeoutError = new Error(`Tool ${preparation.call.name} timed out after ${timeoutMs}ms`);
     const combined = AbortSignal.any([signal, timeout]);
 
     const onUpdate = (update: ToolUpdate): void => {
@@ -700,16 +775,9 @@ export class Agent {
     let result: ToolResult;
     try {
       if (combined.aborted) {
-        throw new Error(
-          signal.aborted
-            ? "Operation aborted"
-            : `Tool ${preparation.call.name} timed out after ${this.toolTimeoutMs}ms`,
-        );
+        throw signal.aborted ? new Error("Operation aborted") : timeoutError;
       }
 
-      const timeoutError = new Error(
-        `Tool ${preparation.call.name} timed out after ${this.toolTimeoutMs}ms`,
-      );
       const timeoutPromise = new Promise<never>((_, reject) => {
         combined.addEventListener(
           "abort",
@@ -732,7 +800,7 @@ export class Agent {
         content: combined.aborted
           ? signal.aborted
             ? "Operation aborted"
-            : `Tool ${preparation.call.name} timed out after ${this.toolTimeoutMs}ms`
+            : timeoutError.message
           : error instanceof Error
             ? error.message
             : String(error),

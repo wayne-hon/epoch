@@ -1,4 +1,5 @@
 import { defineEndpoint, type EndpointDefinition } from "./definition";
+import { routeCapability, routeId, supplementalRoutes } from "./endpoints/biying-manifest";
 import { type EndpointRegistry, endpointRegistry } from "./registry";
 
 /**
@@ -186,9 +187,9 @@ export const BUILTIN_VENDORS: readonly Vendor[] = [
     costTier: "paid",
     status: "configured",
     requiresEnv: [BY_API_KEY_ENV],
-    docsUrl: "https://www.biyingapi.com/",
+    docsUrl: "https://www.biyingapi.com/doc-center#api-docs",
     notes:
-      "必盈数据（api.biyingapi.com，licence 在 URL 路径、不在 header）：日线历史 /hsstock/history、分钟线 /hsstock/history/{level}/n、实时快照 /hsrl/ssjy、多股实时快照 /hsrl/ssjy_more（一次 ≤20 个裸 6 位码，只计 1 次请求）、五档盘口 /hsstock/real/five、指数日线 /hsindex/history、股票列表 /hslt/list、涨跌股池 /hslt/{ztgc,dtgc,qsgc,cxgc,zbgc}、板块列表 /hslt/primarylist、板块明细 /hslt/sectors、申万行业分类树 /hszg/list、行业成分股 /hszg/gg。限流按证书档位（基础 300 次/分钟），host 侧串行 500ms、日预算 5000。未配置 BY_API_KEY 时解析期排除（vendor_unconfigured），不进入 capability 链，也不联网。",
+      "必盈数据（api.biyingapi.com，licence 在 URL 路径、不在 header）：日线历史 /hsstock/history、分钟线 /hsstock/history/{level}/n、实时快照 /hsrl/ssjy、多股实时快照 /hsrl/ssjy_more（一次 ≤20 个裸 6 位码，只计 1 次请求）、五档盘口 /hsstock/real/five、指数日线 /hsindex/history、股票列表 /hslt/list、涨跌股池 /hslt/{ztgc,dtgc,qsgc,cxgc,zbgc}、板块列表 /hslt/primarylist、板块明细 /hslt/sectors、申万行业分类树 /hszg/list、行业成分股 /hszg/gg。限流按证书档位（基础 300 次/分钟），普通主机串行 500ms，VIP 全市场独立限速至少 21 秒，按主机日预算 5000。未配置 BY_API_KEY 时解析期排除（vendor_unconfigured），不进入 capability 链，也不联网。",
   },
 ];
 
@@ -205,6 +206,12 @@ export interface EndpointAnnotation {
 }
 
 export const ENDPOINT_ANNOTATIONS: Readonly<Record<string, EndpointAnnotation>> = {
+  ...Object.fromEntries(
+    supplementalRoutes.map((route) => [
+      routeId(route),
+      { vendor: "biying", capability: routeCapability(route) },
+    ]),
+  ),
   "cn.calendar.trade_dates": { vendor: "szse", capability: "calendar.trade_dates.cn" },
   "cn.lhb.szse": { vendor: "szse", capability: "lhb.daily.cn" },
   "cn.lhb.sse": { vendor: "sse", capability: "lhb.daily.cn" },
@@ -227,9 +234,7 @@ export const ENDPOINT_ANNOTATIONS: Readonly<Record<string, EndpointAnnotation>> 
   // unless the operator sets `VENDOR_PRIORITY=fuyao`.
   "cn.equity.daily_fuyao": { vendor: "fuyao", capability: "equity.daily.cn" },
   "cn.equity.quote_fuyao": { vendor: "fuyao", capability: "quote.snapshot.cn" },
-  // Eighth batch (2026-12-06): Biying (必盈数据) — the intended long-term main
-  // source, wired in `probation`. `costTier: free` keeps the code default order
-  // untouched; opt in with `VENDOR_PRIORITY=biying` (or `biying,fuyao`).
+  // BY is first by default when configured; eligibility and explicit priorities still apply.
   "cn.equity.daily_biying": { vendor: "biying", capability: "equity.daily.cn" },
   "cn.equity.weekly_biying": { vendor: "biying", capability: "equity.weekly.cn" },
   "cn.equity.monthly_biying": { vendor: "biying", capability: "equity.monthly.cn" },

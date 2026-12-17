@@ -5,6 +5,7 @@ import {
   type EndpointTier,
   TierOverrideSchema,
 } from "./definition";
+import { isSupplemental } from "./endpoints/biying-manifest";
 import { DatasourceError, type DatasourceErrorCode } from "./errors";
 import { type ExecuteOptions, executeEndpoint } from "./execute";
 
@@ -114,6 +115,7 @@ export async function probeEndpoint(
 
   try {
     const execution = await executeEndpoint(definition, params, {
+      trigger: "probe",
       fetchImpl: options.fetchImpl,
       now,
       timeoutMs: options.timeoutMs,
@@ -170,6 +172,7 @@ export async function probeAll(
     ...options.cooldownMs,
   };
   const probeOptions: ProbeOptions = {
+    governor: options.governor,
     fetchImpl: options.fetchImpl,
     now: options.now,
     timeoutMs: options.timeoutMs,
@@ -179,7 +182,7 @@ export async function probeAll(
   const results: ProbeResult[] = [];
   for (let index = 0; index < definitions.length; index += 1) {
     const definition = definitions[index];
-    if (!definition) continue;
+    if (!definition || isSupplemental(definition.id)) continue;
     const result = await probeEndpoint(definition, probeOptions);
     results.push(result);
     options.onResult?.(result, definition);

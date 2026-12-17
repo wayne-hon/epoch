@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
  * Shared frame for the desk blocks.
  *
  * The three columns stack a handful of panels each; every one needs the same
- * compact header (title, hint, freshness badge, action) and a body that fills
+ * compact header (title, hint, freshness badge) and a body that fills
  * the rest of the panel. The header is deliberately tight — 10px copy, 4px of
  * vertical padding — because the desk is budgeted to exactly one viewport: a
  * few pixels of header padding repeated across ten panels is what pushes the
@@ -21,7 +21,6 @@ export function DeskPanel({
   title,
   hint,
   badge,
-  action,
   className,
   bodyClassName,
   children,
@@ -29,7 +28,6 @@ export function DeskPanel({
   title: string;
   hint?: string;
   badge?: ReactNode;
-  action?: ReactNode;
   className?: string;
   bodyClassName?: string;
   children: ReactNode;
@@ -49,10 +47,7 @@ export function DeskPanel({
         {hint ? (
           <span className="min-w-0 truncate text-[9px] leading-4 text-faint">{hint}</span>
         ) : null}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {badge}
-          {action}
-        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">{badge}</div>
       </header>
       <div className={cn("min-h-0 flex-1 overflow-hidden", bodyClassName)}>{children}</div>
     </section>

@@ -248,7 +248,7 @@ const getInstrumentProfile = defineTool({
     "One-round-trip symbol profile: identity, realtime quote, 52-week history summary, valuation stats and latest disclosures. " +
     "Returns {instrument,quote,history,stats,announcements} where every block is independently degradable ({status:'ok'|'unavailable',data?,note?}) " +
     "and a failing block never fails the call; only an unknown symbol is a tool error with code NOT_FOUND. quote and announcements come from the " +
-    "interface-layer vendors (cn.quote.sina, cn.equity.announcements); history is the latest 250 stored daily bars.",
+    "interface-layer sources (quote.snapshot.cn or quote.snapshot.bse.cn, cn.equity.announcements); history is the latest 250 stored daily bars.",
   effects: ["read", "external"],
   schema: z.object({ symbol: symbolField }),
   handle: ({ symbol }, context) =>

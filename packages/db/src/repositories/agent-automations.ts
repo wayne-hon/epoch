@@ -4,7 +4,7 @@ import type {
   AutomationRunStatus,
   AutomationSchedule,
 } from "@epoch/core";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { agentAutomations } from "../schema/automations";
 import type { Db } from "../types";
 
@@ -16,6 +16,7 @@ export interface AgentAutomationInput {
   kind: AutomationKind;
   enabled?: boolean;
   prompt: string;
+  sessionId?: string | null;
   presetId?: string | null;
   schedule?: AutomationSchedule | null;
   condition?: AutomationCondition | null;
@@ -31,9 +32,7 @@ export interface AgentAutomationInput {
  */
 export async function listAgentAutomations(db: Db, userId: string | null) {
   const where =
-    userId === null
-      ? isNull(agentAutomations.userId)
-      : or(isNull(agentAutomations.userId), eq(agentAutomations.userId, userId));
+    userId === null ? isNull(agentAutomations.userId) : eq(agentAutomations.userId, userId);
   return db.select().from(agentAutomations).where(where).orderBy(asc(agentAutomations.createdAt));
 }
 
@@ -64,6 +63,7 @@ export async function createAgentAutomation(db: Db, input: AgentAutomationInput)
       kind: input.kind,
       enabled: input.enabled ?? true,
       prompt: input.prompt,
+      sessionId: input.sessionId,
       presetId: input.presetId ?? null,
       schedule: input.schedule ?? null,
       condition: input.condition ?? null,
@@ -88,6 +88,7 @@ export async function updateAgentAutomation(
       ...(patch.kind === undefined ? {} : { kind: patch.kind }),
       ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
       ...(patch.prompt === undefined ? {} : { prompt: patch.prompt }),
+      ...(patch.sessionId === undefined ? {} : { sessionId: patch.sessionId }),
       ...(patch.presetId === undefined ? {} : { presetId: patch.presetId }),
       ...(patch.schedule === undefined ? {} : { schedule: patch.schedule }),
       ...(patch.condition === undefined ? {} : { condition: patch.condition }),

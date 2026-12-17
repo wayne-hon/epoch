@@ -31,13 +31,13 @@ import {
   needsTwoPoints,
 } from "@/components/symbol/drawing-model";
 import { useTheme } from "@/lib/theme";
-import { disposeChart } from "./chips-primitive";
-import { useChipsOverlay } from "./use-chips-overlay";
+import { disposeChart } from "./dispose-chart";
 
 export interface OverlayToggles {
   sma20: boolean;
   sma50: boolean;
   sma200: boolean;
+  volume?: boolean;
 }
 
 interface PriceChartProps {
@@ -89,6 +89,8 @@ function toLine(points: IndicatorPoint[] | undefined, intraday: boolean): LineDa
 
 /** Chart `Time` → the stable key stored in a drawing anchor. */
 function timeKey(time: Time): string {
+  if (typeof time === "object")
+    return `${time.year}-${String(time.month).padStart(2, "0")}-${String(time.day).padStart(2, "0")}`;
   return typeof time === "string"
     ? time.slice(0, 10)
     : new Date(Number(time) * 1_000).toISOString().slice(0, 10);
@@ -252,7 +254,7 @@ export function PriceChart({
         return;
       }
       const price = (value: number) => formatPrice(value, currencyRef.current);
-      legendRef.current.textContent = `O ${price(candle.open)}   H ${price(candle.high)}   L ${price(
+      legendRef.current.textContent = `${timeKey(candle.time)}  O ${price(candle.open)}   H ${price(candle.high)}   L ${price(
         candle.low,
       )}   C ${price(candle.close)}`;
     };
@@ -333,11 +335,18 @@ export function PriceChart({
         }),
       ),
     );
-    chartRef.current?.timeScale().fitContent();
+    const axis = chartRef.current?.timeScale();
+    if (axis && candles.length > 0) {
+      const count = Math.max(30, Math.min(140, Math.floor(axis.width() / 7)));
+      axis.setVisibleLogicalRange({
+        from: Math.max(-0.5, candles.length - count - 0.5),
+        to: candles.length + 2,
+      });
+    }
     if (legendRef.current && candles.length > 0) {
       const last = toCandleData(candles[candles.length - 1] as Candle, intraday);
       const price = (value: number) => formatPrice(value, currency);
-      legendRef.current.textContent = `O ${price(last.open)}   H ${price(last.high)}   L ${price(
+      legendRef.current.textContent = `${timeKey(last.time)}  O ${price(last.open)}   H ${price(last.high)}   L ${price(
         last.low,
       )}   C ${price(last.close)}`;
     }
@@ -350,14 +359,18 @@ export function PriceChart({
     series.sma20?.setData(toLine(overlaySeries?.sma20, intraday));
     series.sma50?.setData(toLine(overlaySeries?.sma50, intraday));
     series.sma200?.setData(toLine(overlaySeries?.sma200, intraday));
-  }, [overlaySeries, interval, light]);
+  }, [overlaySeries, interval, light, height]);
 
   useEffect(() => {
     const series = overlayRefs.current;
     for (const key of OVERLAY_KEYS) {
       series[key]?.applyOptions({ visible: overlays[key] });
     }
-  }, [overlays, light]);
+    volumeRef.current?.applyOptions({ visible: overlays.volume !== false });
+    chartRef.current?.priceScale("right").applyOptions({
+      scaleMargins: { top: 0.1, bottom: overlays.volume === false ? 0.06 : 0.26 },
+    });
+  }, [overlays, light, interval, height, palette]);
 
   const chart = chartRef.current;
   const series = candleRef.current;
@@ -432,36 +445,68 @@ export function PriceChart({
     yOf,
   });
 
-  // 筹码峰：三种图共用的唯一接线处（挂载、同步、留白、销毁都在 hook 里）。
-  useChipsOverlay({
-    containerRef,
-    chartRef,
-    seriesRef: candleRef,
-    palette,
-    chips: { bins: chips, close: chipsClose, asOf: chipsAsOf, band: chipsBand },
-  });
+  const peak = chips?.reduce((max, bin) => Math.max(max, bin.weight), 0) ?? 0;
   return (
-    <div className={cn("relative", tool !== null && "cursor-crosshair")}>
+    <div className="flex min-w-0" data-price-chart={interval}>
       <div
-        ref={legendRef}
-        className="pointer-events-none absolute left-3 top-2 z-10 font-mono text-[10px] tracking-tight text-muted"
-      />
-      <div
-        ref={containerRef}
-        style={{ height }}
-        className="w-full"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerLeave={() => setHover(null)}
-      />
-      <svg
-        className="pointer-events-none absolute left-0 top-0 z-10 overflow-visible"
-        width={paneWidth}
-        height={paneHeight}
-        aria-hidden
+        className={cn(
+          "relative min-w-0 flex-1 overflow-hidden",
+          tool !== null && "cursor-crosshair",
+        )}
       >
-        {overlay}
-      </svg>
+        <div
+          ref={legendRef}
+          className="pointer-events-none absolute left-1 top-0 z-10 max-w-full bg-background/80 font-mono text-[10px] text-muted"
+        />
+        <div
+          ref={containerRef}
+          style={{ height }}
+          className="w-full"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={() => setHover(null)}
+        />
+        <svg
+          className="pointer-events-none absolute left-0 top-0 z-10 overflow-visible"
+          width={paneWidth}
+          height={paneHeight}
+          aria-hidden
+        >
+          {overlay}
+        </svg>
+      </div>
+      {chips && peak > 0 && series && (
+        <svg
+          data-chip-ladder="true"
+          className="w-[18%] max-w-40 shrink-0 overflow-hidden border-l border-border/60"
+          height={paneHeight}
+          role="img"
+          aria-label={chipsAsOf ?? "Chips"}
+        >
+          <title>{chipsAsOf}</title>
+          {chips.map((bin, i) => {
+            const y = yOf(bin.price);
+            if (y === null || !Number.isFinite(y) || bin.weight <= 0) return null;
+            const next = yOf(chips[i + 1]?.price ?? chips[i - 1]?.price ?? bin.price);
+            const h = Math.max(1, Math.abs(y - (next ?? y)) - 0.5);
+            const inside =
+              !chipsBand || (bin.price >= chipsBand.low && bin.price <= chipsBand.high);
+            return (
+              <rect
+                key={bin.price}
+                x="0"
+                y={y - h / 2}
+                height={h}
+                width={`${(96 * bin.weight) / peak}%`}
+                fill={bin.price <= (chipsClose ?? 0) ? palette?.up : palette?.down}
+                opacity={inside ? 0.82 : 0.32}
+              >
+                <title>{`${formatPrice(bin.price, currency)} · ${(100 * bin.weight).toFixed(2)}%`}</title>
+              </rect>
+            );
+          })}
+        </svg>
+      )}
     </div>
   );
 }

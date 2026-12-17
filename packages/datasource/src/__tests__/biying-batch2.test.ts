@@ -255,7 +255,13 @@ describe("cn.equity.minute_bars_biying request", () => {
 
   it("rejects an over-limit tail, an inverted window and a >2y window as params errors", () => {
     const endpoint = minuteEndpoint();
-    expect(endpoint.params.safeParse({ symbol: "600519.SH", limit: 501 }).success).toBe(false);
+    expect(endpoint.params.safeParse({ symbol: "600519.SH", limit: 1000 }).success).toBe(true);
+    expect(endpoint.params.safeParse({ symbol: "600519.SH", limit: 1001 }).success).toBe(false);
+    const year = resolveBiyingMinuteWindow(
+      { interval: "60m", limit: 1000 },
+      Date.parse("2026-12-15T08:00:00Z"),
+    );
+    expect(year.toMs - year.fromMs).toBeGreaterThan(365 * 86400000);
     expect(
       endpoint.params.safeParse({ symbol: "600519.SH", from: "2026-12-04", to: "2026-12-01" })
         .success,
@@ -327,6 +333,20 @@ describe("cn.equity.minute_bars_biying parsing", () => {
         },
       ],
     });
+  });
+
+  it("uses the Beijing history family for BJ bars and restores the suffix", async () => {
+    const out = await executeEndpoint(
+      minuteEndpoint(),
+      { symbol: "920547.BJ", interval: "5m" },
+      {
+        fetchImpl: async (url) => {
+          expect(new URL(url).pathname).toContain("/bj/history/920547/5/n/");
+          return jsonResponseWithUrl(MINUTE_ROWS, url);
+        },
+      },
+    );
+    expect(out.data).toMatchObject({ symbol: "920547.BJ", interval: "5m" });
   });
 
   it("recovers the interval from the request URL and rejects an unsupported level", async () => {

@@ -28,6 +28,7 @@ export interface Automation {
   condition: AutomationCondition | null;
   nextRunAt: string | null;
   lastRunAt: string | null;
+  sessionId: string | null;
   lastSessionId: string | null;
   lastStatus: AutomationRunStatus | null;
   lastError: string | null;
@@ -40,6 +41,7 @@ export interface AutomationInput {
   kind: AutomationKind;
   enabled?: boolean;
   prompt: string;
+  sessionId?: string | null;
   presetId?: string | null;
   schedule?: AutomationSchedule | null;
   condition?: AutomationCondition | null;

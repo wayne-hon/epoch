@@ -320,7 +320,7 @@ describe("client.run with fallbacks", () => {
 
     expect(failure.code).toBe("aborted");
     expect(failure.attempts).toHaveLength(1);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
   });
 });
 

@@ -206,6 +206,7 @@ describe("unified validation evidence registration", () => {
     expect(entry.configHash).toMatch(/^[0-9a-f]{64}$/);
     expect(entry.config).toEqual({
       engine: "walk_forward",
+      executionVersion: 2,
       symbol: SYMBOL,
       fastPeriods: HTTP_DEFAULT_GRID.fastPeriods,
       slowPeriods: HTTP_DEFAULT_GRID.slowPeriods,

@@ -178,6 +178,14 @@ describe("resolveDataQuality", () => {
 });
 
 describe("resolveDatasourceQuality", () => {
+  it.each(["cn.equity.daily_tushare", "cn.equity.kline_sina"])(
+    "does not label raw %s as adjusted",
+    (usedId) => {
+      expect(resolveDatasourceQuality({ usedId, degraded: true }).warnings?.join(" ")).toContain(
+        "不复权",
+      );
+    },
+  );
   it("names the endpoint that actually served the bars and stays non-PIT", () => {
     const quality = resolveDatasourceQuality({
       usedId: "cn.equity.daily_tx",
@@ -475,7 +483,7 @@ describe("executeValidation · datasource mode", () => {
     // One request through the whitelisted chain, bounded to the primary's limit.
     expect(calls).toHaveLength(1);
     const call = calls[0]!;
-    expect(call.id).toBe("cn.equity.daily");
+    expect(call.id).toBe("equity.daily.cn");
     expect(call.params.symbol).toBe("000001.SZ");
     expect(call.params.limit).toBe(500);
     expect(call.params.to).toBe("2026-12-03");

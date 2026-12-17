@@ -127,118 +127,6 @@ export async function countLateIngestedCandles(db: Db, query: LateIngestQuery): 
   return Number(row?.count ?? 0);
 }
 
-export interface AsOfClosePriceQuery {
-  /** Instrument symbols; trimmed and upper-cased here, as `resolveUniverse` does. */
-  symbols: readonly string[];
-  /** Point-in-time cut-off (`YYYY-MM-DD`). */
-  asOf: string;
-}
-
-/** One symbol's newest daily close that was observable at the as-of cut-off. */
-export interface AsOfClosePrice {
-  symbol: string;
-  close: number;
-  /** Bar date as ISO-8601 (UTC midnight for daily bars). */
-  ts: string;
-}
-
-/** Canonical basket: trimmed, upper-cased, de-duplicated, empty strings dropped. */
-function normalizeSymbols(symbols: readonly string[]): string[] {
-  return [
-    ...new Set(
-      symbols.map((symbol) => symbol.trim().toUpperCase()).filter((symbol) => symbol.length > 0),
-    ),
-  ];
-}
-
-/**
- * Newest daily close per symbol that a reader *at* the as-of cut-off could have
- * seen — the batched, by-symbol counterpart of calling
- * `getCandles({ asOf, limit: 1 })` once per instrument.
- *
- * Same point-in-time rule and same boundary as every other as-of read:
- * `ts <= endOfDayUTC(asOf)` **and** `ingested_at <= endOfDayUTC(asOf)`. A bar
- * dated inside the window but imported afterwards is invisible here, so the
- * mark falls back to the newest bar that had actually arrived by the cut-off —
- * the honest "what did the store know then" price rather than today's history.
- *
- * Rows come back newest first; the first *usable* close per symbol (positive,
- * finite) is kept, so a corrupt zero close degrades to the previous bar instead
- * of poisoning the mark.
- */
-export async function getAsOfClosePrices(
-  db: Db,
-  query: AsOfClosePriceQuery,
-): Promise<AsOfClosePrice[]> {
-  const wanted = normalizeSymbols(query.symbols);
-  if (wanted.length === 0) return [];
-  const boundary = resolveAsOfBoundary(query.asOf);
-  const rows = await db
-    .select({ symbol: instruments.symbol, close: candles.close, ts: candles.ts })
-    .from(candles)
-    .innerJoin(instruments, eq(candles.instrumentId, instruments.id))
-    .where(
-      and(
-        eq(candles.interval, "1d"),
-        inArray(instruments.symbol, wanted),
-        lte(candles.ts, boundary),
-        // Arrival-time filter, identical to `getCandles({ asOf })`: a back-filled
-        // bar was not observable at the cut-off and must not set the mark.
-        lte(candles.ingestedAt, boundary),
-      ),
-    )
-    .orderBy(desc(candles.ts));
-
-  const prices: AsOfClosePrice[] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (seen.has(row.symbol)) continue;
-    if (!Number.isFinite(row.close) || row.close <= 0) continue;
-    seen.add(row.symbol);
-    prices.push({ symbol: row.symbol, close: row.close, ts: toIsoString(row.ts) });
-  }
-  return prices;
-}
-
-export interface LateIngestedBySymbolsQuery {
-  /** Instrument symbols; trimmed and upper-cased here, as `resolveUniverse` does. */
-  symbols: readonly string[];
-  /** Point-in-time cut-off (`YYYY-MM-DD`). */
-  asOf: string;
-}
-
-/**
- * `countLateIngestedCandles` for a basket of symbols in one query.
- *
- * Same window and same arrival test as the single-instrument version
- * (`ts <= boundary`, `ingested_at > boundary`), so the number is directly
- * comparable with {@link getAsOfClosePrices}: every row counted here is a row
- * that read had to skip. That is the evidence that a day cannot be marked
- * point-in-time even when a snapshot exists — the bar covers a day inside the
- * window, but a reader at the cut-off would not have seen it.
- */
-export async function countLateIngestedCandlesBySymbols(
-  db: Db,
-  query: LateIngestedBySymbolsQuery,
-): Promise<number> {
-  const wanted = normalizeSymbols(query.symbols);
-  if (wanted.length === 0) return 0;
-  const boundary = resolveAsOfBoundary(query.asOf);
-  const [row] = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(candles)
-    .innerJoin(instruments, eq(candles.instrumentId, instruments.id))
-    .where(
-      and(
-        eq(candles.interval, "1d"),
-        inArray(instruments.symbol, wanted),
-        lte(candles.ts, boundary),
-        gt(candles.ingestedAt, boundary),
-      ),
-    );
-  return Number(row?.count ?? 0);
-}
-
 /** Chunk size for `IN (…)` lists; SQLite's parameter limit is 32k in practice. */
 const ID_CHUNK = 500;
 
@@ -323,4 +211,31 @@ export async function resolveUniverse(
 export async function countCandles(db: Db): Promise<number> {
   const [row] = await db.select({ count: sql<number>`count(*)` }).from(candles);
   return Number(row?.count ?? 0);
+}
+
+/** A bounded index range per symbol, in one SQLite snapshot. Daily timestamps are UTC dates. */
+export interface DailyWindow {
+  symbol: string;
+  name: string;
+  sector: string | null;
+  bars: [timestamp: number, close: number, volume: number][];
+}
+export async function dailyWindows(db: Db, market: string, count: number): Promise<DailyWindow[]> {
+  if (!Number.isSafeInteger(count) || count < 2 || count > 61)
+    throw new RangeError("Invalid daily window");
+  const rows = await db.all<[string, string, string | null, string]>(sql`
+  SELECT i.symbol,i.name,coalesce(nullif(ii.industry,''),nullif(i.sector,'')),
+    (SELECT json_group_array(json_array(ts,close,volume)) FROM (
+      SELECT ts,close,volume FROM candles
+      WHERE instrument_id=i.id AND interval='1d' ORDER BY ts DESC LIMIT ${count}
+    ))
+  FROM instruments i LEFT JOIN instrument_industries ii ON ii.symbol=i.symbol
+  WHERE i.market=${market} AND i.asset_class=${market === "crypto" ? "crypto" : "equity"} ORDER BY i.symbol
+ `);
+  return rows.map(([symbol, name, sector, raw]) => ({
+    symbol,
+    name,
+    sector,
+    bars: JSON.parse(raw).reverse(),
+  }));
 }

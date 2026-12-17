@@ -299,6 +299,7 @@ export type RoleRunner = (
   prompt: string,
   context: RoleContext,
   onUsage?: RoleUsageObserver,
+  signal?: AbortSignal,
 ) => Promise<unknown>;
 
 /** Human gates. A gate must explicitly approve; everything else denies. */

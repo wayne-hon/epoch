@@ -1,3 +1,4 @@
+import { marketData } from "./client";
 /**
  * Interface-layer daily bars for the validation engine.
  *
@@ -22,14 +23,10 @@
  */
 
 import type { Candle } from "@epoch/core";
-import {
-  createDatasourceClient,
-  type DatasourceClient,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import type { DatasourceClient } from "@epoch/datasource";
 
-/** Primary A-share daily endpoint (Eastmoney push2his, forward-adjusted). */
-export const DAILY_ENDPOINT = "cn.equity.daily";
+/** Resolve the configured vendor order rather than pinning an individual endpoint. */
+export const DAILY_ENDPOINT = "equity.daily.cn";
 
 /**
  * Bars requested per call.
@@ -222,9 +219,7 @@ export function dailyWindow(
 /**
  * Read daily bars for `symbol` through the interface layer.
  *
- * Asks the `cn.equity.daily` chain once: Eastmoney is currently blocked, so the
- * client records that attempt and serves the request from the declared fallback
- * (`cn.equity.daily_tx`, Tencent qfq). `degraded`/`usedId`/`attempts` are kept
+ * Asks the daily capability once. `degraded`/`usedId`/`attempts` are kept
  * verbatim so the caller can label the resulting report honestly. Errors from
  * the interface layer propagate unchanged (classified `DatasourceError`s).
  */
@@ -242,7 +237,10 @@ export async function fetchDailyCandles(
   });
   const mapped = mapDailyBars(run.data, run.usedId);
   return {
-    ...mapped,
+    candles: mapped.candles
+      .filter((c) => c.time.slice(0, 10) >= window.from && c.time.slice(0, 10) <= window.to)
+      .slice(-(options.limit ?? DAILY_BARS_LIMIT)),
+    dropped: mapped.dropped,
     ...window,
     symbol,
     usedId: run.usedId,
@@ -252,19 +250,6 @@ export async function fetchDailyCandles(
   };
 }
 
-let defaultClient: DatasourceClient | null = null;
-
-/**
- * Process-wide interface-layer client over the built-in registry.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the API boot path, which registers the same
- * catalog when the datasource routes are imported.
- */
 export function resolveDailyClient(): DatasourceClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return marketData;
 }

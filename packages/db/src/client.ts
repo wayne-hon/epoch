@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
+import { attachFeedTrace } from "./feed-trace";
 import * as schema from "./schema";
 import { openSqliteConnection, type SqliteConnection } from "./sqlite/driver";
 import { migrateSqlite } from "./sqlite/migrator";
@@ -19,6 +20,8 @@ export interface CreateDatabaseOptions {
   migrate?: boolean;
   /** Kept for API compatibility; SQLite is a single in-process connection. */
   poolSize?: number;
+  traceFeeds?: boolean;
+  traceWarning?: () => void;
 }
 
 export interface DatabaseHandle {
@@ -51,6 +54,7 @@ export async function createDatabase(options: CreateDatabaseOptions = {}): Promi
   const connection = openSqliteConnection(url);
   const db = drizzle(connection.proxy, { schema });
 
+  let detach: (() => void) | undefined;
   const handle: DatabaseHandle = {
     db: db as unknown as Db,
     driver: "sqlite",
@@ -59,7 +63,10 @@ export async function createDatabase(options: CreateDatabaseOptions = {}): Promi
       await migrateSqlite(connection.native, db, MIGRATIONS_DIR);
     },
     ping: () => connection.ping(),
-    close: () => connection.close(),
+    close: () => {
+      detach?.();
+      return connection.close();
+    },
   };
 
   if (shouldMigrate) {
@@ -71,6 +78,19 @@ export async function createDatabase(options: CreateDatabaseOptions = {}): Promi
     }
   }
 
+  if (options.traceFeeds || process.env.EPOCH_JOB_RUN_ID) {
+    try {
+      detach = attachFeedTrace(
+        handle.db,
+        connection.native,
+        process.env.EPOCH_JOB_RUN_ID,
+        options.traceWarning ?? (() => console.warn("Feed ledger unavailable")),
+      );
+    } catch {
+      await connection.close();
+      throw new Error("Apply feed trace migration 0030 before enabling the feed ledger");
+    }
+  }
   return handle;
 }
 

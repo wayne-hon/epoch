@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { createMockProvider, MOCK_MODEL, type StreamFn } from "@epoch/agent";
 import type { Auth } from "@epoch/auth";
-import { createDatabase, type DatabaseHandle, schema, upsertPortfolioSnapshot } from "@epoch/db";
+import {
+  createDatabase,
+  type DatabaseHandle,
+  saveWorkspaceFile,
+  schema,
+  upsertInstrument,
+  upsertPortfolioSnapshot,
+  workspaceFiles,
+} from "@epoch/db";
 import pino from "pino";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../app";
@@ -30,6 +38,8 @@ beforeAll(async () => {
   await handle.db.insert(schema.users).values([
     { id: "user-a", name: "User A", email: "a@example.com" },
     { id: "user-b", name: "User B", email: "b@example.com" },
+    { id: "memory-a", name: "Memory A", email: "memory-a@example.com" },
+    { id: "memory-b", name: "Memory B", email: "memory-b@example.com" },
   ]);
 }, 120_000);
 
@@ -100,6 +110,405 @@ function jsonHeaders(cookie?: string): Record<string, string> {
   if (cookie) headers.cookie = cookie;
   return headers;
 }
+
+describe("workspace lifecycle", () => {
+  it("groups sessions by owner and only removes empty folders", async () => {
+    const service = makeService();
+    const owner = "memory-a";
+    const folder = await service.folder(owner, { action: "create", name: "Reports" });
+    const first = await service.createSession({ userId: owner, workspaceId: folder.id });
+    const second = await service.createSession({ userId: owner });
+    expect(second.workspaceId).toBeNull();
+    await service.manage(second.id, owner, { action: "move", workspaceId: folder.id });
+    await service.folder(owner, { action: "rename", id: folder.id, name: "Themes" });
+    expect(await service.folders(owner)).toContainEqual({ id: folder.id, name: "Themes" });
+    expect(await service.folders("memory-b")).toEqual([]);
+    await expect(
+      service.createSession({ userId: "memory-b", workspaceId: folder.id }),
+    ).rejects.toMatchObject({ status: 404 });
+    const branch = await service.manage(first.id, owner, { action: "branch" });
+    expect(branch?.workspaceId).toBe(folder.id);
+    await service.manage(first.id, owner, { action: "delete", confirm: first.id });
+    await service.manage(second.id, owner, { action: "archive", archived: true });
+    await service.manage(branch!.id, owner, { action: "move", workspaceId: null });
+    await expect(service.folder(owner, { action: "delete", id: folder.id })).rejects.toMatchObject({
+      status: 409,
+    });
+    await service.manage(second.id, owner, { action: "move", workspaceId: null });
+    expect(await service.folder(owner, { action: "delete", id: folder.id })).toEqual({
+      id: folder.id,
+    });
+  });
+  it("retains effort on reload and resets it on model change", async () => {
+    const service = new AgentService({
+      db: handle.db,
+      cache: new TtlCache(),
+      logger,
+      provider: { ...mockProvider(), kind: "openai" },
+      routing: { enabled: true, env: { AGENT_MODEL: MOCK_MODEL.id, AGENT_FAST_MODEL: "other" } },
+    });
+    const { id } = await service.createSession({ userId: "memory-a" });
+    await service.manage(id, "memory-a", { action: "effort", effort: "high" });
+    expect((await makeService().getSession(id, "memory-a")).effort).toBe("high");
+    expect(await service.manage(id, "memory-a", { action: "model", model: "other" })).toMatchObject(
+      { effort: "auto", model: "other" },
+    );
+  });
+  it("persists the selected model, isolates branches and cascades only the deleted workspace", async () => {
+    const owner = "memory-a";
+    const service = new AgentService({
+      db: handle.db,
+      cache: new TtlCache(),
+      logger,
+      provider: mockProvider(),
+      routing: {
+        enabled: true,
+        env: { AGENT_MODEL: MOCK_MODEL.id, AGENT_DEEP_MODEL: "research-model" },
+      },
+    });
+    const { id } = await service.createSession({ userId: owner });
+    await expect(
+      service.manage(id, "memory-b", { action: "rename", title: "foreign" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      service.manage(id, owner, { action: "model", model: "unknown" }),
+    ).rejects.toMatchObject({ status: 400 });
+    await service.manage(id, owner, { action: "model", model: "research-model" });
+    await service.manage(id, owner, { action: "rename", title: "Research" });
+    await service.prompt(id, "600519.SH", "prompt", owner);
+    await service.waitForIdle(id);
+    const source = await service.getSession(id, owner);
+    expect(source.messages.find((m) => m.role === "assistant")).toMatchObject({
+      model: "research-model",
+    });
+    await service.prompt(id, "保存报告", "prompt", owner);
+    await service.waitForIdle(id);
+    expect((await service.files(id, owner))[0]?.name).toBe("research.md");
+    await saveWorkspaceFile(handle.db, id, "notes.md", "original");
+    const child = await service.manage(id, owner, { action: "branch" });
+    if (!child) throw new Error("Missing branch");
+    expect(child).toMatchObject({ parentId: id, model: "research-model" });
+    const branch = await service.getSession(child.id, owner);
+    expect(branch.messages[0]?.id).not.toBe(source.messages[0]?.id);
+    expect(branch.messages.map((m) => m.role)).toEqual(
+      (await service.getSession(id, owner)).messages.map((m) => m.role),
+    );
+    await saveWorkspaceFile(handle.db, id, "notes.md", "changed");
+    await service.manage(id, owner, { action: "archive", archived: true });
+    await expect(service.prompt(id, "no", "prompt", owner)).rejects.toMatchObject({ status: 409 });
+    await service.manage(id, owner, { action: "archive", archived: false });
+    await expect(
+      service.manage(id, owner, { action: "delete", confirm: child.id }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(service.files(id, "memory-b")).rejects.toMatchObject({ status: 403 });
+    await service.manage(id, owner, { action: "delete", confirm: id });
+    expect(await workspaceFiles(handle.db, id)).toEqual([]);
+    expect((await service.files(child.id, owner))[0]).toEqual({
+      name: "notes.md",
+      content: "original",
+    });
+    await expect(service.getSession(id, owner)).rejects.toMatchObject({ status: 404 });
+  });
+  it("exposes compaction as a mode-controlled tool", async () => {
+    const service = makeService();
+    const session = await service.createSession({});
+    await service.prompt(session.id, "压缩上下文", "prompt", null);
+    await service.waitForIdle(session.id);
+    expect((await service.getSession(session.id, null)).messages.at(-1)).toMatchObject({
+      role: "toolResult",
+      toolName: "compact_context",
+      isError: false,
+    });
+    const minimal = await service.createSession({ presetId: "minimal" });
+    await expect(service.compact(minimal.id, null)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("research tools in agent sessions", () => {
+  it("advertises one bounded opening replay in the catalogue and grants it through the short-term skill", async () => {
+    const agent = makeService();
+    const response = await makeApp({ agent }).request("/api/v1/agent/tools");
+    expect(response.status).toBe(200);
+    const catalog = (await response.json()) as { tools: Array<{ name: string }> };
+    const name = "replay_opening_pressure";
+    expect(catalog.tools.filter((t) => t.name === name)).toMatchObject([
+      {
+        labelZh: "开盘承接逐笔回放",
+        parameters: { properties: { symbols: { maxItems: 3 }, minutes: { default: 5 } } },
+      },
+    ]);
+    for (const presetId of ["dragon", "minimal"]) {
+      const session = await agent.createSession({ presetId, userId: "memory-a" });
+      const detail = await agent.getSession(session.id, "memory-a");
+      expect(detail.enabledTools.includes(name)).toBe(presetId === "dragon");
+    }
+  });
+  it("saves a private roster and replays member handoffs and leader synthesis", async () => {
+    const userId = "memory-a";
+    const service = makeService();
+    const privateMode = await service.createPreset(userId, {
+      name: "Independent analyst",
+      tools: ["__none__"],
+    });
+    const input = {
+      name: "Test leader",
+      tools: ["team_collaborate"],
+      toolDefaults: {
+        team_collaborate: {
+          members: [
+            { presetId: privateMode!.id, focus: "反例" },
+            { presetId: "minimal", focus: "行情" },
+          ],
+          peerReview: true,
+        },
+      },
+    };
+    await expect(service.createPreset("memory-b", input)).rejects.toMatchObject({ status: 400 });
+    const preset = await service.createPreset(userId, input);
+    const { id } = await service.createSession({ userId, presetId: preset!.id });
+    await service.prompt(id, "团队协作：核查 600519.SH", "prompt", userId);
+    await service.waitForIdle(id);
+    const view = await makeService().getSession(id, userId);
+    expect(view.enabledTools).toEqual(["team_collaborate"]);
+    expect(view.messages.find((m) => m.role === "toolResult")).toMatchObject({
+      toolName: "team_collaborate",
+      isError: false,
+      details: {
+        leader: "Test leader",
+        phase: "handoff",
+        members: [
+          { name: "Independent analyst", status: "done" },
+          { name: "极简模式", status: "done" },
+        ],
+      },
+    });
+    expect(JSON.stringify(view.messages.at(-1))).toContain("模拟协作汇总");
+  });
+  it("runs factor discovery and distinguishes missing evidence from zero matches", async () => {
+    const service = makeService();
+    const session = await service.createSession({});
+    await service.prompt(
+      session.id,
+      "多因子筛选：A 股放量至少 1.5 倍、站上均线且当日上涨，回撤不超过10%",
+      "prompt",
+      null,
+    );
+    await service.waitForIdle(session.id);
+    const { messages } = await service.getSession(session.id, null);
+    expect(messages.find((m) => m.role === "toolResult")).toMatchObject({
+      toolName: "discover_market",
+      isError: false,
+      details: {
+        discovery: {
+          eligible: 0,
+          query: { minVolumeRatio: 1.5, aboveAverage: true, risingToday: true, maxLoss: 0.1 },
+        },
+      },
+    });
+    expect(JSON.stringify(messages.at(-1))).toContain("无法判断强弱");
+    // A locally known symbol avoids the on-demand vendor path during this offline test.
+    await upsertInstrument(handle.db, {
+      symbol: "TEST.REVIEW",
+      name: "Review",
+      market: "us",
+      exchange: "TEST",
+      assetClass: "equity",
+      currency: "USD",
+      lotSize: 1,
+    });
+    await service.prompt(session.id, "复核量价 TEST.REVIEW", "prompt", null);
+    await service.waitForIdle(session.id);
+    const next = await service.getSession(session.id, null);
+    expect(next.messages.filter((m) => m.role === "toolResult").map((m) => m.toolName)).toEqual([
+      "discover_market",
+      "get_candles",
+      "get_indicators",
+    ]);
+  });
+  it("proposes a scoped finding without writing a note", async () => {
+    const service = makeService();
+    const session = await service.createSession({ userId: "memory-a" });
+    await service.prompt(
+      session.id,
+      "提炼知识：样本不能代表全市场｜覆盖表｜只统计已分类标的",
+      "prompt",
+      "memory-a",
+    );
+    await service.waitForIdle(session.id);
+    const view = await service.getSession(session.id, "memory-a");
+    expect(view.messages.at(-1)).toMatchObject({
+      toolName: "propose_finding",
+      details: {
+        kind: "finding",
+        body: "样本不能代表全市场",
+        evidence: "覆盖表",
+        scope: "只统计已分类标的",
+      },
+    });
+    expect(await handle.db.select().from(schema.knowledgeNotes)).toHaveLength(0);
+  });
+  it("returns versioned business references without consulting engineering docs", async () => {
+    const service = makeService();
+    const session = await service.createSession({});
+    await service.prompt(session.id, "查知识库：市场宽度", "prompt", null);
+    await service.waitForIdle(session.id);
+    const view = await service.getSession(session.id, null);
+    const result = view.messages.find((message) => message.role === "toolResult");
+    expect(result).toMatchObject({ toolName: "search_knowledge", isError: false });
+    expect(JSON.parse(result!.content).hits[0]).toMatchObject({
+      url: "/knowledge?library=business&id=business%2Fbreadth.md",
+      version: expect.any(String),
+    });
+  });
+  it("isolates same-owner sessions, branches and deletion", async () => {
+    const { editMemory, memories } = await import("../memory");
+    const service = makeService();
+    const owner = "memory-a";
+    const a = await service.createSession({ userId: owner });
+    const b = await service.createSession({ userId: owner });
+    const add = { action: "add" as const, note: "weekly-test" };
+    const [item] = await editMemory(handle.db, owner, a.id, add);
+    expect(await memories(handle.db, owner, b.id)).toHaveLength(0);
+    expect(await memories(handle.db, "memory-b", a.id)).toHaveLength(0);
+    const branch = await service.manage(a.id, owner, { action: "branch" });
+    expect(await memories(handle.db, owner, branch!.id)).toHaveLength(0);
+    expect(
+      await editMemory(handle.db, owner, b.id, { action: "delete", id: item!.id }),
+    ).toHaveLength(0);
+    expect(await editMemory(handle.db, owner, b.id, add)).toHaveLength(1);
+    await service.manage(a.id, owner, { action: "delete", confirm: a.id });
+    expect(await memories(handle.db, owner, a.id)).toHaveLength(0);
+    expect(await memories(handle.db, owner, b.id)).toHaveLength(1);
+  });
+  it("exposes the ledger only to selected modes and handles its explicit command through the engine", async () => {
+    const service = makeService();
+    for (const presetId of ["standard", "dragon"]) {
+      const { id } = await service.createSession({ userId: "memory-a", presetId });
+      await service.prompt(id, "预案账本", "prompt", "memory-a");
+      await service.waitForIdle(id);
+      const detail = await service.getSession(id, "memory-a");
+      expect(detail.enabledTools.includes("short_term_ledger")).toBe(presetId === "dragon");
+      const result = detail.messages.find((m) => m.role === "toolResult");
+      if (presetId === "dragon")
+        expect(result).toMatchObject({
+          toolName: "short_term_ledger",
+          isError: false,
+          details: { status: "history", total: 0 },
+        });
+      else expect(result).toBeUndefined();
+    }
+  });
+  it("keeps memory opt-in and isolated across sessions", async () => {
+    const service = makeService();
+    const run = async (userId: string, text: string, tools: string[]) => {
+      const preset = await service.createPreset(userId, { name: randomUUID(), tools });
+      if (!preset) throw new Error("Missing test preset");
+      const session = await service.createSession({ userId, presetId: preset.id });
+      await service.prompt(session.id, text, "prompt", userId);
+      await service.waitForIdle(session.id);
+      const detail = await service.getSession(session.id, userId);
+      return detail.messages.find((message) => message.role === "toolResult");
+    };
+    const memory = ["research_memory"];
+    expect(await run("memory-a", "记住：周线", [])).toBeUndefined();
+    expect(await run("memory-a", "记住：周线", memory)).toMatchObject({ isError: false });
+    expect((await run("memory-a", "查看记忆", memory))?.details).toMatchObject({ lines: [] });
+    expect((await run("memory-b", "查看记忆", memory))?.details).toMatchObject({ lines: [] });
+    await run("memory-a", "忘记：周线", memory);
+    expect((await run("memory-a", "查看记忆", memory))?.details).toMatchObject({ lines: [] });
+    expect((await run("memory-a", "团队审查 600519.SH", ["team_review"]))?.details).toMatchObject({
+      status: "halted",
+      verdict: "no_trade",
+    });
+  });
+  it("routes market environment to local evidence, not the executable backtest or a paid tape", async () => {
+    const service = makeService();
+    for (const presetId of ["dragon", "minimal"]) {
+      const { id } = await service.createSession({ userId: "memory-a", presetId });
+      await service.prompt(
+        id,
+        "按当时可知比较短线环境，每段 3 日，截至 2026-01-09",
+        "prompt",
+        "memory-a",
+      );
+      await service.waitForIdle(id);
+      const session = await service.getSession(id, "memory-a");
+      const results = session.messages.filter((m) => m.role === "toolResult");
+      if (presetId === "dragon")
+        expect(results).toMatchObject([
+          {
+            toolName: "review_market_regime",
+            isError: false,
+            details: { shift: null, config: { end: "2026-01-09", window: 3, timing: "as_known" } },
+          },
+        ]);
+      else expect(results).toHaveLength(0);
+    }
+  });
+  it("routes a relay hypothesis through the enabled short-term skill without requesting a ticker or writing a trial", async () => {
+    const service = makeService();
+    for (const presetId of ["dragon", "minimal"]) {
+      const { id } = await service.createSession({ userId: "memory-a", presetId });
+      await service.prompt(
+        id,
+        "昨日强股接力有优势吗？按当时可知验证 24 个交易日，截至 2026-01-09",
+        "prompt",
+        "memory-a",
+      );
+      await service.waitForIdle(id);
+      const session = await service.getSession(id, "memory-a");
+      const results = session.messages.filter((m) => m.role === "toolResult");
+      if (presetId === "dragon")
+        expect(results).toMatchObject([
+          {
+            toolName: "backtest_relay",
+            isError: false,
+            details: {
+              pointInTime: false,
+              status: "insufficient_data",
+              config: { sessions: 24, timing: "as_known", end: "2026-01-09" },
+            },
+          },
+        ]);
+      else expect(results).toHaveLength(0);
+    }
+  });
+  it("clarifies before acting and carries periods into the answer", async () => {
+    const service = makeService();
+    const session = await service.createSession({});
+    for (const prompt of ["回测 10/30", "600519.SH"]) {
+      await service.prompt(session.id, prompt, "prompt", null);
+      await service.waitForIdle(session.id);
+    }
+    const view = await service.getSession(session.id, null);
+    const calls = view.messages.flatMap((message) =>
+      message.role === "assistant"
+        ? message.content.filter((part) => part.type === "toolCall")
+        : [],
+    );
+    expect(calls.map((call) => call.name)).toEqual(["ask_user", "run_backtest"]);
+    expect(calls[1]?.arguments).toMatchObject({ symbol: "600519.SH", fast: 10, slow: 30 });
+  });
+  it("rejects unknown tools on edit and never treats explicit none as all", async () => {
+    const service = makeService();
+    const preset = await service.createPreset("memory-a", {
+      name: "No tools",
+      tools: ["__none__"],
+    });
+    if (!preset) throw new Error("Missing test preset");
+    await expect(
+      service.updatePreset("memory-a", preset.id, { tools: ["bad"] }),
+    ).rejects.toMatchObject({ code: "INVALID_TOOL" });
+    const session = await service.createSession({ userId: "memory-a", presetId: preset.id });
+    await service.prompt(session.id, "600519.SH", "prompt", "memory-a");
+    await service.waitForIdle(session.id);
+    expect(
+      (await service.getSession(session.id, "memory-a")).messages.some(
+        (m) => m.role === "toolResult",
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("agent authentication", () => {
   it("returns 401 when auth is enabled and no session exists", async () => {
@@ -475,6 +884,8 @@ describe("agent event stream sequencing", () => {
       },
     );
     expect(snapshot.session.running).toBe(true);
+    expect(snapshot.streaming?.content).toEqual([{ type: "text", text: "partial analysis" }]);
+    expect(snapshot.liveRuns).toEqual({});
     expect(snapshot.messages.some((message) => message.role === "user")).toBe(true);
 
     release();

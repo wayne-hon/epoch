@@ -8,7 +8,6 @@
 
 export * from "./automations";
 export * from "./backtest";
-export * from "./daily";
 export * from "./indicators";
 export * from "./market";
 export * from "./research";

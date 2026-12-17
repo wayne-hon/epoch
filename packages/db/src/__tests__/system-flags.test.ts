@@ -1,27 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, type DatabaseHandle } from "../client";
-import {
-  ARMED_KILL_SWITCH,
-  deleteFlag,
-  getFlag,
-  getKillSwitch,
-  KILL_SWITCH_FLAG_KEY,
-  type KillSwitchFlagValue,
-  setFlag,
-  setKillSwitch,
-  toKillSwitchState,
-} from "../repositories/system-flags";
-
-/**
- * Integration tests for `system_flags`, the operator-controlled runtime state
- * table (today only the KILL SWITCH).
- *
- * The subject is the *persistence contract*: a flag is current-state (upsert,
- * not append), missing means "never written", JSON documents round-trip
- * unchanged, and a corrupt/legacy document reads as armed instead of inventing a
- * freeze. The transition rules (named actor + reason) are enforced by the HTTP
- * layer and covered by `apps/api/src/routes/risk.test.ts`.
- */
+import { deleteFlag, getFlag, setFlag } from "../repositories/system-flags";
 
 describe("system flags repository", () => {
   let handle: DatabaseHandle;
@@ -110,72 +89,5 @@ describe("system flags repository", () => {
       /not JSON-serialisable/,
     );
     await expect(getFlag(db, "test.cyclic")).resolves.toBeNull();
-  });
-
-  it("reads a never-written kill switch as armed", async () => {
-    await expect(getKillSwitch(db)).resolves.toEqual(ARMED_KILL_SWITCH);
-  });
-
-  it("stores and reads the kill-switch document", async () => {
-    const frozen = await setKillSwitch(
-      db,
-      {
-        frozen: true,
-        reason: "manual drawdown review",
-        actorId: "operator-1",
-        since: "2026-03-01T09:30:00.000Z",
-      },
-      { updatedBy: "operator-1", reason: "manual drawdown review", updatedAt: new Date() },
-    );
-
-    expect(frozen).toEqual({
-      frozen: true,
-      reason: "manual drawdown review",
-      actorId: "operator-1",
-      since: "2026-03-01T09:30:00.000Z",
-    });
-    await expect(getKillSwitch(db)).resolves.toEqual(frozen);
-
-    const flag = await getFlag<KillSwitchFlagValue>(db, KILL_SWITCH_FLAG_KEY);
-    expect(flag?.value.frozen).toBe(true);
-    expect(flag?.value.actorId).toBe("operator-1");
-
-    const armed = await setKillSwitch(
-      db,
-      { frozen: false, reason: "review complete", actorId: "operator-2", since: null },
-      { updatedBy: "operator-2", reason: "review complete" },
-    );
-    expect(armed.frozen).toBe(false);
-    expect(armed.since).toBeNull();
-    expect(armed.reason).toBe("review complete");
-  });
-
-  it("treats a corrupt or legacy flag document as armed instead of frozen", () => {
-    // `frozen: "yes"` is not `true`; a malformed flag must never invent a freeze.
-    expect(
-      toKillSwitchState({
-        key: KILL_SWITCH_FLAG_KEY,
-        value: { frozen: "yes" },
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        updatedBy: "operator",
-        reason: "legacy",
-      }),
-    ).toEqual({
-      frozen: false,
-      reason: "legacy",
-      since: null,
-      actorId: "operator",
-    });
-
-    expect(toKillSwitchState(null)).toEqual(ARMED_KILL_SWITCH);
-    expect(
-      toKillSwitchState({
-        key: KILL_SWITCH_FLAG_KEY,
-        value: [1, 2, 3],
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        updatedBy: null,
-        reason: null,
-      }),
-    ).toEqual(ARMED_KILL_SWITCH);
   });
 });

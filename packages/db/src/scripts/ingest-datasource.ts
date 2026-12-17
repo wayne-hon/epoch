@@ -7,6 +7,7 @@ import {
 } from "@epoch/core";
 import {
   createDatasourceClient,
+  createHostGovernor,
   type DatasourceClient,
   type EndpointRun,
   type ExecutionAttempt,
@@ -17,28 +18,12 @@ import { sleep, toIsoDateKey } from "../sqlite/time";
 /**
  * `@epoch/datasource` adapter for the ingest scripts.
  *
- * The ingestion CLIs used to talk to the Eastmoney provider directly, so a
- * vendor WAF ban made every ingest fail. This module funnels the *same* work
- * through the datasource interface layer, which owns the source registry, the
- * parameter schemas and the fallback chain:
+ * Use equity.daily.cn unless an operator explicitly pins an endpoint. BY
+ * accepts a bounded window, but some spares serve only the latest bars.
+ * Verify coverage before accepting each slice. Never send a Beijing code
+ * through an SH/SZ-only rescue path.
  *
- *   cn.equity.daily (东财) ──fallback──▶ cn.equity.daily_tx (腾讯 qfq)
- *                                        └──fallback──▶ cn.equity.kline_sina (新浪, 不复权)
- *
- * Two properties of the interface layer shape the code below, and both are
- * covered by the review document:
- *
- * 1. **The window is not part of the primary's contract.** `cn.equity.daily`
- *    only accepts `{ symbol, limit, adjust }` — it always asks the vendor for
- *    the *tail* `limit` bars ending today. `from`/`to` are dropped when the
- *    client normalises params against the primary, so a fallback never sees
- *    them either. A historical `[from, to]` window therefore needs an explicit
- *    bounded request to the fallback (`cn.equity.daily_tx`, which *does* accept
- *    `from`/`to`). The adapter asks the chain first, verifies that the served
- *    payload actually covers the slice, and only then falls back to a
- *    window-preserving request — logging both steps.
- *
- * 2. **The chain may end on an unadjusted source.** `cn.equity.kline_sina` is
+ * **The chain may end on an unadjusted source.** `cn.equity.kline_sina` is
  *    raw (不复权); mixing it with qfq bars would corrupt the series. The
  *    adapter reports `adjustment` and the callers refuse it unless explicitly
  *    allowed (`allowUnadjusted`).
@@ -54,10 +39,9 @@ import { sleep, toIsoDateKey } from "../sqlite/time";
  * Primary daily endpoint; the one `ingest` asks the interface layer for.
  *
  * Overridable so an operator can point ingest at a single vendor without
- * changing code (e.g. `INGEST_DAILY_ENDPOINT=cn.equity.daily_fuyao`). Defaults
- * preserve the historical behaviour: the Eastmoney chain first, then Tencent.
+ * changing code (e.g. `INGEST_DAILY_ENDPOINT=cn.equity.daily_fuyao`). By default follow the configured vendor order.
  */
-export const DAILY_ENDPOINT = process.env.INGEST_DAILY_ENDPOINT?.trim() || "cn.equity.daily";
+export const DAILY_ENDPOINT = process.env.INGEST_DAILY_ENDPOINT?.trim() || "equity.daily.cn";
 
 /** Window-capable fallback (Tencent qfq); accepts `from`/`to` itself. */
 export const DAILY_WINDOW_ENDPOINT =
@@ -191,7 +175,8 @@ interface SliceBars {
 // Client plumbing
 // ---------------------------------------------------------------------------
 
-let sharedClient: DatasourceClient | null = null;
+const governor = createHostGovernor();
+let sharedClient: DatasourceClient | undefined;
 
 /**
  * Client used by the CLI default path. `registerBuiltinEndpoints()` is
@@ -201,11 +186,10 @@ let sharedClient: DatasourceClient | null = null;
 function resolveClient(options: DatasourceFetchOptions): DatasourceClient {
   if (options.client) return options.client;
   registerBuiltinEndpoints();
-  if (options.timeoutMs === undefined) {
-    sharedClient ??= createDatasourceClient();
-    return sharedClient;
-  }
-  return createDatasourceClient({ timeoutMs: options.timeoutMs });
+  if (options.timeoutMs !== undefined)
+    return createDatasourceClient({ governor, timeoutMs: options.timeoutMs });
+  sharedClient ??= createDatasourceClient({ governor });
+  return sharedClient;
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +202,7 @@ function resolveClient(options: DatasourceFetchOptions): DatasourceClient {
  * The window is split into slices of `MAX_CHUNK_DAYS` so one bounded request can
  * always cover a slice (the vendors cap a response at 640 bars). Per slice:
  *
- * 1. ask `cn.equity.daily` (the chain) with the slice window and an estimated
+ * 1. ask `equity.daily.cn` (the chain) with the slice window and an estimated
  *    `limit`;
  * 2. if the served payload covers the slice, use it as-is (no extra request);
  * 3. otherwise re-run the window-capable fallback explicitly with `from`/`to`,
@@ -237,14 +221,18 @@ export async function fetchDailyBarsViaDatasource(
   const canonical = canonicalSymbol(symbol);
   // 北交所：必盈日线走 `/bj/history`（已接入），但免费降级源（腾讯/新浪）只服务
   // `.SH`/`.SZ`。只有在当前端点不支持 BSE 时才提前失败，避免把无效参数丢给上游。
+  const client = resolveClient(options);
   const bseCapable =
-    DAILY_ENDPOINT === "cn.equity.daily_biying" || DAILY_ENDPOINT.startsWith("cn.equity.daily_bj");
+    (DAILY_ENDPOINT === "equity.daily.cn" &&
+      canonical.endsWith(".BJ") &&
+      client.resolveCapability(DAILY_ENDPOINT).primary === "cn.equity.daily_biying") ||
+    DAILY_ENDPOINT === "cn.equity.daily_biying" ||
+    DAILY_ENDPOINT.startsWith("cn.equity.daily_bj");
   if (canonical.endsWith(".BJ") && !bseCapable) {
     throw new Error(
       `The datasource daily interfaces do not serve 北交所 (${canonical}); cn.equity.daily_tx/cn.equity.kline_sina only accept .SH/.SZ. Use --source eastmoney for Beijing stocks.`,
     );
   }
-  const client = resolveClient(options);
   const windows = planWindows(from, to);
 
   const byDate = new Map<string, Candle>();
@@ -260,6 +248,7 @@ export async function fetchDailyBarsViaDatasource(
   let incompleteSlices = 0;
   let lastUsedId: string | null = null;
   let windowMode = false;
+  let degraded = false;
 
   const noteUsed = (id: string): void => {
     if (!usedIds.includes(id)) usedIds.push(id);
@@ -273,7 +262,7 @@ export async function fetchDailyBarsViaDatasource(
     if (run.cached) cacheHits += 1;
   };
   const sourceAdjustment = (id: string): "qfq" | "none" =>
-    id === DAILY_RAW_ENDPOINT ? "none" : "qfq";
+    id === DAILY_RAW_ENDPOINT || id === "cn.equity.daily_tushare" ? "none" : "qfq";
 
   for (const window of windows) {
     const windowFrom = formatDate(window.from);
@@ -289,6 +278,7 @@ export async function fetchDailyBarsViaDatasource(
         limit,
       });
       noteRun(run);
+      degraded ||= run.degraded;
       const mapped = mapBars(run.data);
       const filtered = filterWindow(mapped.bars, window.from, window.to);
       vendorBars += mapped.bars.length;
@@ -301,7 +291,10 @@ export async function fetchDailyBarsViaDatasource(
       }
     }
 
-    if (slice === null || !coversWindow(slice.bars, window.from, window.to)) {
+    if (
+      !canonical.endsWith(".BJ") &&
+      (slice === null || !coversWindow(slice.bars, window.from, window.to))
+    ) {
       // The chain serves a *tail* window, so a historical slice cannot be asked
       // for through the primary. Re-run the window-capable fallback explicitly —
       // still through the interface layer, never a direct vendor call.
@@ -322,6 +315,7 @@ export async function fetchDailyBarsViaDatasource(
         vendorBars += rescued.total;
         dropped += rescued.total - rescued.bars.length;
         windowMode = true;
+        degraded = true;
         slice = { bars: rescued.bars, total: rescued.total, source: rescued.source };
         noteUsed(rescued.source);
         log(
@@ -366,7 +360,7 @@ export async function fetchDailyBarsViaDatasource(
     bars,
     usedId: lastUsedId ?? DAILY_ENDPOINT,
     usedIds,
-    degraded: usedIds.some((id) => id !== DAILY_ENDPOINT),
+    degraded,
     adjustment: adjustments.has("none") ? "none" : "qfq",
     runs,
     cacheHits,

@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "audit:biying": "tsx src/biying-docs-cli.ts",
+    "verify:biying": "tsx src/biying-verify-cli.ts",
     "probe": "tsx src/endpoints/probe-cli.ts --write-tiers"
   },
   "dependencies": {

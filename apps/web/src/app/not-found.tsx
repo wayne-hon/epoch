@@ -20,8 +20,8 @@ export default function NotFound() {
         <Link href="/" className={buttonVariants({ variant: "primary", size: "sm" })}>
           {t("common.dashboard")}
         </Link>
-        <Link href="/markets" className={buttonVariants({ variant: "outline", size: "sm" })}>
-          {t("common.markets")}
+        <Link href="/watchlist" className={buttonVariants({ variant: "outline", size: "sm" })}>
+          {t("nav.watchlist")}
         </Link>
       </div>
     </div>

@@ -35,7 +35,7 @@ export function MapToolbar({
   asOf,
   groups,
   nodes,
-  basis,
+  fallbackBasis,
   mapReady,
   pollSeconds,
   polling,
@@ -48,8 +48,7 @@ export function MapToolbar({
   asOf: string | null;
   groups: number;
   nodes: number;
-  /** Basis actually painted; `null` while the fallback heatmap is shown. */
-  basis: MapWeightBasis | null;
+  fallbackBasis: MapWeightBasis | null;
   mapReady: boolean;
   pollSeconds: number;
   polling: boolean;
@@ -100,13 +99,13 @@ export function MapToolbar({
           {t("home.map.topN", { count: limit })}
         </span>
       ) : null}
-      {basis !== null && basis !== "marketCap" ? (
+      {fallbackBasis !== null ? (
         <span
           title={t("home.map.basisFallback")}
           className="inline-flex shrink-0 items-center gap-1 text-[9px] leading-4 text-warning"
         >
           <span aria-hidden className="size-1 shrink-0 rounded-full bg-warning" />
-          {t(MAP_BASIS_LABEL_KEY[basis])}
+          {t(MAP_BASIS_LABEL_KEY[fallbackBasis])}
         </span>
       ) : null}
       {mapReady ? null : (

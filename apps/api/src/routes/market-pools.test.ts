@@ -1,14 +1,11 @@
+import { latestPoolDay } from "@epoch/core";
 import { DatasourceError } from "@epoch/datasource";
 import { createDatabase, type DatabaseHandle } from "@epoch/db";
 import pino from "pino";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { TtlCache } from "../lib/cache";
-import {
-  configureMarketDatasourceClient,
-  type MarketDatasourceClient,
-  shanghaiToday,
-} from "./market";
+import { configureMarketDatasourceClient, type MarketDatasourceClient } from "./market";
 
 /**
  * Route-level tests for the degradable pool and sector blocks.
@@ -138,13 +135,13 @@ describe("GET /api/v1/market/pools", () => {
     ]);
   });
 
-  it("defaults the date to today on the exchange calendar", async () => {
+  it("defaults to the most recently opened session", async () => {
     const client = fakeClient({ "equity.pool.cn": () => ({ rows: POOL_ROWS }) });
     configureMarketDatasourceClient(client);
 
     const response = await app.request("/api/v1/market/pools?pool=limit_down");
     expect(response.status).toBe(200);
-    expect(client.calls[0]?.params).toEqual({ pool: "limit_down", date: shanghaiToday() });
+    expect(client.calls[0]?.params).toEqual({ pool: "limit_down", date: latestPoolDay() });
   });
 
   it("reports an empty pool as unavailable, not as ok with zero rows", async () => {

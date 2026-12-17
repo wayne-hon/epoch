@@ -221,10 +221,10 @@ describe("default host policy table", () => {
     expect(resolveHostRule("notfuyao.aicubes.cn")).toBeUndefined();
   });
 
-  it("paces both Biying hosts serially at 500ms with a 5000/day budget", () => {
-    for (const host of ["api.biyingapi.com", "all.biyingapi.com"]) {
+  it("paces bulk separately from ordinary Biying requests", () => {
+    for (const host of ["api.biyingapi.com", "vip.biyingapi.com"]) {
       const policy = resolveHostPolicy(host);
-      expect(policy.minIntervalMs, host).toBe(500);
+      expect(policy.minIntervalMs, host).toBe(host.startsWith("vip.") ? 21000 : 500);
       expect(policy.dailyBudget, host).toBe(5_000);
       expect(policy.maxConcurrent, host).toBe(1);
       expect(policy.breaker, host).toEqual(DEFAULT_BREAKER_POLICY);

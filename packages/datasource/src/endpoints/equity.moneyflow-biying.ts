@@ -3,7 +3,9 @@ import { defineEndpoint, type EndpointDefinition } from "../definition";
 import {
   BIYING_BASE_URL,
   type BiyingCredentialOptions,
+  biyingStockSymbol,
   createBiyingKeyResolver,
+  normaliseBiyingBarDate,
   requireBiyingKey,
   resolveBiyingDailyWindow,
   shanghaiDateOf,
@@ -41,12 +43,7 @@ export const BIYING_MONEYFLOW_PATH = "/hsstock/history/transaction";
 export const BIYING_MONEYFLOW_URL = `${BIYING_BASE_URL}${BIYING_MONEYFLOW_PATH}`;
 
 const params = z.object({
-  symbol: z
-    .string()
-    .regex(
-      /^\d{6}(?:\.(?:SH|SZ|BJ))?$/i,
-      'symbol must look like "601857", "601857.SH" or "000001.SZ"',
-    ),
+  symbol: biyingStockSymbol,
   from: z.iso.date().optional(),
   to: z.iso.date().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(120),
@@ -91,7 +88,10 @@ export function parseBiyingMoneyflow(raw: unknown): { rows: z.infer<typeof row>[
   for (const item of items) {
     const record = asRecord(item);
     if (record === undefined) continue;
-    const date = toTrimmedString(record.t);
+    const text = toTrimmedString(record.t);
+    const date = normaliseBiyingBarDate(
+      text?.replace(/[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/, ""),
+    );
     const buyTotal = toFiniteNumber(record.zmbljcje);
     const sellTotal = toFiniteNumber(record.zmsljcje);
     if (date === undefined || buyTotal === undefined || sellTotal === undefined) continue;
@@ -137,6 +137,7 @@ export function parseBiyingMoneyflow(raw: unknown): { rows: z.infer<typeof row>[
       },
     });
   }
+  if (items.length && !rows.length) throw new Error("No usable daily flows");
   rows.sort((left, right) => left.date.localeCompare(right.date));
   return { rows };
 }
@@ -169,6 +170,8 @@ export function createBiyingMoneyflowEndpoint(
     buildRequest: (values) => {
       const key = requireBiyingKey(resolveKey, BIYING_MONEYFLOW_ENDPOINT_ID);
       const { fromMs, toMs } = resolveBiyingDailyWindow(values, now());
+      if (toMs - fromMs >= 365 * 86400000)
+        throw new Error("Flow history spans at most 365 calendar days");
       const code = toBiyingCode(String(values.symbol)).replace(/\.(SH|SZ|BJ)$/, "");
       const query = new URLSearchParams({
         st: shanghaiDateOf(fromMs).replaceAll("-", ""),
@@ -179,34 +182,26 @@ export function createBiyingMoneyflowEndpoint(
         headers: { Accept: "application/json", "User-Agent": RESEARCH_USER_AGENT },
       };
     },
-    read: async (fetchResponse) => ({
-      rows: await fetchResponse.json(),
-      symbol: symbolFromUrl(fetchResponse),
+    read: async (r, p) => ({
+      rows: await r.json(),
+      from: p.from,
+      to: p.to,
+      limit: p.limit,
+      symbol: toBiyingCode(String(p.symbol)),
     }),
     parse: (body) => {
-      const record =
-        body !== null && typeof body === "object" && !Array.isArray(body)
-          ? (body as Record<string, unknown>)
-          : undefined;
-      const raw = record !== undefined && Array.isArray(record.rows) ? record.rows : body;
-      const symbol = record === undefined ? undefined : toTrimmedString(record.symbol);
-      const parsed = parseBiyingMoneyflow(raw);
-      return symbol === undefined ? parsed : { ...parsed, symbol };
+      const wrapper = asRecord(body);
+      if (!wrapper) return parseBiyingMoneyflow(body);
+      const { rows } = parseBiyingMoneyflow(wrapper.rows);
+      const from = toTrimmedString(wrapper.from),
+        to = toTrimmedString(wrapper.to);
+      if (rows.some((r) => (from && r.date < from) || (to && r.date > to)))
+        throw new Error("Flow date outside request");
+      if (new Set(rows.map((r) => r.date)).size !== rows.length)
+        throw new Error("Ambiguous daily flow");
+      return { symbol: wrapper.symbol, rows: rows.slice(-Number(wrapper.limit)) };
     },
   });
-}
-
-function symbolFromUrl(fetchResponse: unknown): string | undefined {
-  const url = (fetchResponse as { url?: unknown }).url;
-  if (typeof url !== "string") return undefined;
-  try {
-    for (const segment of new URL(url).pathname.split("/")) {
-      if (/^\d{6}$/.test(segment)) return segment;
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 export const biyingMoneyflowEndpoint: EndpointDefinition = createBiyingMoneyflowEndpoint();

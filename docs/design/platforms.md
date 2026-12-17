@@ -1,6 +1,6 @@
 # 多端设计（Web / 桌面 / 移动）
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`platforms/`、`apps/web/src/lib/platform.ts`
+> 依据：[`platforms`](../../platforms) · [`platform.ts`](../../apps/web/src/lib/platform.ts)
 
 ## 结论 / 契约
 

@@ -158,14 +158,6 @@ describe("error messages", () => {
         fallback: "Token budget exhausted",
       }),
     ).toBe("Token budget exhausted");
-    // KILL SWITCH keeps the caller's Chinese reason verbatim (the guard composes it).
-    expect(
-      localizeErrorMessage({
-        code: "KILL_SWITCH_ACTIVE",
-        locale: "zh",
-        fallback: "KILL SWITCH 已冻结，paper 写入被拒绝：manual drawdown review",
-      }),
-    ).toContain("manual drawdown review");
   });
 });
 
@@ -173,9 +165,6 @@ describe("note messages", () => {
   const CJK = /[\u4e00-\u9fff]/;
 
   it("renders one semantic key in both languages", () => {
-    expect(t("zh", "analytics.attribution.note")).toContain("近似 Brinson");
-    expect(t("en", "analytics.attribution.note")).toContain("Approximate Brinson");
-    expect(t("en", "analytics.attribution.note")).not.toMatch(CJK);
     expect(t("zh", "validation.asof.noSnapshot", { asOf: "2025-02-28" })).toContain(
       "无 2025-02-28 的 as-of 快照",
     );
@@ -185,15 +174,14 @@ describe("note messages", () => {
   });
 
   it("interpolates {param} placeholders and leaves none behind", () => {
-    const params = { accountId: "acct-1", observations: 3, min: 20 };
-    const zh = t("zh", "analytics.attribution.shortNav", params);
-    expect(zh).toContain("acct-1");
-    expect(zh).toContain("3 个日净值观测（< 20）");
-    expect(zh).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
-
-    const en = t("en", "analytics.attribution.shortNav", params);
-    expect(en).toContain("acct-1");
-    expect(en).toContain("3 daily NAV observations (< 20)");
+    const params = { primary: "A", usedId: "B" };
+    const zh = t("zh", "validation.datasourceDegraded", params);
+    const en = t("en", "validation.datasourceDegraded", params);
+    expect(zh).toContain("主源 A");
+    expect(zh).toContain("降级到 B");
+    expect(en).toContain("Primary source A");
+    expect(en).toContain("to B");
+    expect(en).not.toMatch(CJK);
     expect(en).not.toMatch(/\{[a-zA-Z0-9_]+\}/);
   });
 
@@ -204,8 +192,7 @@ describe("note messages", () => {
         .filter((name) => name.length > 0)
         .sort();
     const keys = Object.keys(NOTE_MESSAGES);
-    // Guard the catalog against accidental truncation: the count is documented.
-    expect(keys.length).toBeGreaterThanOrEqual(40);
+    expect(keys).toContain("validation.asof.noSnapshot");
     for (const [key, template] of Object.entries(NOTE_MESSAGES)) {
       expect(placeholders(template.zh), key).toEqual(placeholders(template.en));
       expect(template.zh.trim().length, key).toBeGreaterThan(0);
@@ -214,8 +201,8 @@ describe("note messages", () => {
   });
 
   it("falls back to the English source instead of a half-rendered note", () => {
-    expect(t("zh", "analytics.attribution.shortNav", {})).toBe(
-      NOTE_MESSAGES["analytics.attribution.shortNav"].en,
+    expect(t("zh", "validation.datasourceDegraded", {})).toBe(
+      NOTE_MESSAGES["validation.datasourceDegraded"].en,
     );
   });
 });

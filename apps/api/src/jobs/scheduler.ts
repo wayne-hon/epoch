@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { getMarketDefinition, isMarketTradingDay } from "@epoch/core";
 import { type Db, listJobStates, reapStaleJobRuns } from "@epoch/db";
 import { JOB_DEFINITIONS, jobDefinitionById } from "./definitions";
+import { batchPlans, plans } from "./plans";
 import { formatDataDate, type RunResult, runJob } from "./runner";
 import type { JobDefinition, JobOutcomeStatus } from "./types";
 
@@ -60,7 +62,14 @@ function shanghaiWeekday(reference: Date): number {
 
 function isScheduledDay(definition: JobDefinition, reference: Date): boolean {
   const weekday = shanghaiWeekday(reference);
-  if (definition.schedule.weekdaysOnly && weekday > 5) return false;
+  if (
+    definition.schedule.weekdaysOnly &&
+    !isMarketTradingDay(
+      new Date(reference.getTime() + SHANGHAI_OFFSET_MS),
+      getMarketDefinition("cn"),
+    )
+  )
+    return false;
   if (definition.schedule.cadence === "weekly" && weekday !== (definition.schedule.weekday ?? 1)) {
     return false;
   }
@@ -71,8 +80,8 @@ function isScheduledDay(definition: JobDefinition, reference: Date): boolean {
 export function nextDueAt(definition: JobDefinition, reference: Date): number {
   const today = scheduledAtFor(reference, definition.schedule.at);
   if (today > reference.getTime() && isScheduledDay(definition, reference)) return today;
-  // Scan forward up to 8 days (weekly jobs need at most 7).
-  for (let offset = 1; offset <= 8; offset += 1) {
+  // Allow for exchange holidays longer than one week.
+  for (let offset = 1; offset <= 21; offset += 1) {
     const candidate = new Date(reference.getTime() + offset * 24 * 60 * 60 * 1_000);
     if (!isScheduledDay(definition, candidate)) continue;
     return scheduledAtFor(candidate, definition.schedule.at);
@@ -101,7 +110,8 @@ export function createJobsScheduler(options: SchedulerOptions): JobsScheduler {
       );
       const now = new Date();
       const today = shanghaiDate(now);
-      for (const definition of JOB_DEFINITIONS) {
+      for (const definition of batchPlans(await plans(options.db))) {
+        if (!definition.enabled) continue;
         const state = states.get(definition.id);
         if (state?.lastStatus === "running") continue;
         if (background.has(definition.id)) continue;

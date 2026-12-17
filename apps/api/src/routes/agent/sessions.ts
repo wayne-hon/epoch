@@ -1,3 +1,4 @@
+import { folderCommand, workspaceCommand } from "@epoch/agent/workspace";
 import { createRoute } from "@hono/zod-openapi";
 import { z } from "zod";
 import { errorContent, jsonContent } from "../shared";
@@ -13,6 +14,18 @@ import {
 } from "./dto";
 import { requireService, requireUserId } from "./shared";
 
+const folderRoute = createRoute({
+  method: "post",
+  path: "/api/v1/agent/workspaces",
+  tags: ["agent"],
+  operationId: "manageAgentFolder",
+  summary: "Create, rename or remove an empty workspace",
+  request: { body: { required: true, content: { "application/json": { schema: folderCommand } } } },
+  responses: {
+    200: jsonContent(z.object({ id: z.uuid() }), "Workspace"),
+    409: errorContent("Workspace unavailable or not empty"),
+  },
+});
 const createSessionRoute = createRoute({
   method: "post",
   path: "/api/v1/agent/sessions",
@@ -102,6 +115,36 @@ const abortRoute = createRoute({
   },
 });
 
+const workspacePath = "/api/v1/agent/sessions/{id}/workspace" as const;
+const manageRoute = createRoute({
+  method: "post",
+  path: workspacePath,
+  tags: ["agent"],
+  operationId: "manageWorkspace",
+  summary: "Manage a session and its workspace",
+  request: {
+    params: SessionParamsSchema,
+    body: { required: true, content: { "application/json": { schema: workspaceCommand } } },
+  },
+  responses: {
+    200: jsonContent(z.object({ session: AgentSessionSchema.nullable() }), "Updated workspace"),
+    409: errorContent("Session busy"),
+  },
+});
+const filesRoute = createRoute({
+  method: "get",
+  path: workspacePath,
+  tags: ["agent"],
+  operationId: "workspaceFiles",
+  summary: "List session workspace files",
+  request: { params: SessionParamsSchema },
+  responses: {
+    200: jsonContent(
+      z.array(z.object({ name: z.string(), content: z.string() })),
+      "Workspace files",
+    ),
+  },
+});
 const compactRoute = createRoute({
   method: "post",
   path: "/api/v1/agent/sessions/{id}/compact",
@@ -131,6 +174,15 @@ const compactRoute = createRoute({
  */
 export function registerSessionRoutes<S extends Schema, B extends string>(app: ApiApp<S, B>) {
   return app
+    .openapi(folderRoute, async (c) =>
+      c.json(
+        await requireService(c).folder(
+          requireUserId(c.get("auth"), c.get("user")),
+          c.req.valid("json"),
+        ),
+        200,
+      ),
+    )
     .openapi(createSessionRoute, async (c) => {
       const userId = requireUserId(c.get("auth"), c.get("user"));
       const service = requireService(c);
@@ -139,6 +191,7 @@ export function registerSessionRoutes<S extends Schema, B extends string>(app: A
         userId,
         presetId: body.presetId ?? null,
         title: body?.title,
+        workspaceId: body.workspaceId,
       });
       return c.json({ session: toSessionDto(session) }, 201);
     })
@@ -146,7 +199,14 @@ export function registerSessionRoutes<S extends Schema, B extends string>(app: A
       const userId = requireUserId(c.get("auth"), c.get("user"));
       const service = requireService(c);
       const sessions = await service.listSessions(userId);
-      return c.json({ sessions: sessions.map(toSessionDto) }, 200);
+      return c.json(
+        {
+          workspaces: await service.folders(userId),
+          models: service.models,
+          sessions: sessions.map(toSessionDto),
+        },
+        200,
+      );
     })
     .openapi(getSessionRoute, async (c) => {
       const userId = requireUserId(c.get("auth"), c.get("user"));
@@ -163,6 +223,23 @@ export function registerSessionRoutes<S extends Schema, B extends string>(app: A
         200,
       );
     })
+    .openapi(manageRoute, async (c) => {
+      const session = await requireService(c).manage(
+        c.req.valid("param").id,
+        requireUserId(c.get("auth"), c.get("user")),
+        c.req.valid("json"),
+      );
+      return c.json({ session: session ? toSessionDto(session) : null }, 200);
+    })
+    .openapi(filesRoute, async (c) =>
+      c.json(
+        await requireService(c).files(
+          c.req.valid("param").id,
+          requireUserId(c.get("auth"), c.get("user")),
+        ),
+        200,
+      ),
+    )
     .openapi(promptRoute, async (c) => {
       const userId = requireUserId(c.get("auth"), c.get("user"));
       const service = requireService(c);

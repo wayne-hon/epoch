@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Agent } from "../agent";
-import { userMessage } from "../messages";
+import { shouldCompact } from "../compaction";
+import { reduceLiveTools } from "../live-tools";
+import { estimateMessagesTokens, userMessage } from "../messages";
 import { defineTool } from "../tools";
 import type {
   AgentEvent,
@@ -77,6 +79,49 @@ function assistantMessage(
 }
 
 describe("Agent loop", () => {
+  it("validates mode arguments before schema defaults and preserves explicit zero", async () => {
+    const seen: number[] = [];
+    const tool = defineTool({
+      name: "sample",
+      label: "Sample",
+      description: "Sample",
+      parameters: z.object({ n: z.number().min(0).default(3) }),
+      execute: async ({ n }) => {
+        seen.push(n);
+        return { content: String(n) };
+      },
+    });
+    const agent = new Agent({
+      id: "defaults",
+      model,
+      systemPrompt: "test",
+      tools: [
+        {
+          ...tool,
+          defaultArgs: { n: 7 },
+          execute: (input: unknown, ctx) => tool.execute(tool.parameters.parse(input), ctx),
+        },
+      ],
+      streamFn: streamFrom([
+        toolResponse("a", "sample", {}),
+        toolResponse("b", "sample", { n: 0 }),
+        toolResponse("c", "sample", { n: -1 }),
+        textResponse("done"),
+      ]),
+    });
+    await agent.prompt("test");
+    expect(seen).toEqual([7, 0]);
+  });
+  it("compacts at the configured occupancy or earlier for headroom", () => {
+    const messages = [userMessage("sample".repeat(100))];
+    const used = estimateMessagesTokens(messages);
+    const small = { ...model, contextWindow: used * 2 };
+    expect(shouldCompact(messages, small, { triggerPercent: 51, reserveTokens: 1 })).toBe(false);
+    expect(shouldCompact(messages, small, { triggerPercent: 50, reserveTokens: 1 })).toBe(true);
+    expect(shouldCompact(messages, small, { triggerPercent: 90, reserveTokens: used + 1 })).toBe(
+      true,
+    );
+  });
   it("streams a text response and emits the documented lifecycle", async () => {
     const agent = new Agent({
       id: "session-1",
@@ -395,4 +440,150 @@ describe("Compaction", () => {
     expect(await agent.compact()).toBeNull();
     expect(summarize).not.toHaveBeenCalled();
   });
+});
+
+function batch(ids: string[]): StreamEvent[] {
+  const events: StreamEvent[] = [];
+  for (const [index, id] of ids.entries()) {
+    events.push(
+      { type: "tool_call_start", index, id, name: "work" },
+      { type: "tool_call_end", index, arguments: "{}" },
+    );
+  }
+  return [...events, { type: "done", stopReason: "toolUse" }];
+}
+
+describe("Agent execution safeguards", () => {
+  it("limits concurrent executions without losing result order", async () => {
+    let active = 0;
+    let peak = 0;
+    const ids = ["a", "b", "c", "d", "e"];
+    const tool = defineTool({
+      name: "work",
+      label: "Work",
+      description: "Work",
+      parameters: z.object({}),
+      execute: async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active--;
+        return { content: "OK" };
+      },
+    });
+    const agent = new Agent({
+      systemPrompt: "test",
+      model,
+      tools: [tool],
+      maxParallelTools: 2,
+      streamFn: streamFrom([batch(ids), textResponse("finished")]),
+    });
+    await agent.prompt("go");
+    expect(peak).toBe(2);
+    expect(
+      agent.state.messages
+        .filter((message) => message.role === "toolResult")
+        .map((result) => result.toolCallId),
+    ).toEqual(ids);
+  });
+
+  it.each([
+    { reason: "oversized", events: batch(["a", "b", "c"]) },
+    { reason: "duplicate", events: batch(["a", "a"]) },
+    { reason: "interrupted", events: batch(["a"]).slice(0, -1) },
+  ])("rejects a $reason batch atomically and keeps the next prompt usable", async ({ events }) => {
+    const execute = vi.fn(async () => ({ content: "unexpected" }));
+    const requests: CompletionRequest[] = [];
+    const tool = defineTool({
+      name: "work",
+      label: "Work",
+      description: "Work",
+      parameters: z.object({}),
+      execute,
+    });
+    const agent = new Agent({
+      systemPrompt: "test",
+      model,
+      tools: [tool],
+      maxToolCallsPerTurn: 2,
+      streamFn: streamFrom([events, textResponse("ok")], (request) => requests.push(request)),
+    });
+    await agent.prompt("go");
+    expect(execute).not.toHaveBeenCalled();
+    expect(agent.state.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      stopReason: "error",
+      content: [],
+    });
+    await agent.prompt("retry");
+    expect(
+      requests[1]?.messages.some(
+        (message) => message.role === "assistant" && message.toolCalls?.length,
+      ),
+    ).toBe(false);
+  });
+
+  it("does not leak queued follow-ups or steering after a failed run", async () => {
+    const agent = new Agent({
+      systemPrompt: "test",
+      model,
+      streamFn: streamFrom([[{ type: "error", message: "failed" }], textResponse("ok")]),
+    });
+    const first = agent.prompt("start");
+    agent.followUp("stale follow-up");
+    expect(agent.hasQueuedInput()).toBe(true);
+    agent.steer("stale steering");
+    await first;
+    expect(agent.hasQueuedInput()).toBe(false);
+    await agent.prompt("next");
+    expect(
+      agent.state.messages
+        .filter((message) => message.role === "user")
+        .map((message) => message.content),
+    ).toEqual(["start", "next"]);
+  });
+});
+
+it("preserves in-flight tool snapshots until results are persisted", () => {
+  const tool = { toolCallId: "t", toolName: "work" };
+  const start = reduceLiveTools({}, { type: "tool_execution_start", ...tool, args: {} });
+  const partial = reduceLiveTools(start, {
+    type: "tool_execution_update",
+    ...tool,
+    partialResult: { content: "working" },
+  });
+  const end = reduceLiveTools(partial, {
+    type: "tool_execution_end",
+    ...tool,
+    result: { content: "done" },
+    durationMs: 4,
+    isError: false,
+  });
+  expect(start.t?.content).toBeUndefined();
+  expect(partial.t).toMatchObject({ status: "running", content: "working" });
+  expect(end.t).toMatchObject({ status: "done", content: "done", durationMs: 4 });
+  expect(
+    reduceLiveTools(end, { type: "turn_end", message: assistantMessage([]), toolResults: [] }),
+  ).toEqual({});
+});
+
+it("waits for the tool loop to finish before injecting a queued follow-up", async () => {
+  const requests: CompletionRequest[] = [];
+  const agent = new Agent({
+    systemPrompt: "test",
+    model,
+    streamFn: streamFrom(
+      [batch(["t"]), textResponse("first answer"), textResponse("second answer")],
+      (request) => requests.push(request),
+    ),
+  });
+  const run = agent.prompt("first");
+  agent.followUp("second");
+  await run;
+  expect(requests.map((request) => request.messages.at(-1)?.role)).toEqual([
+    "user",
+    "tool",
+    "user",
+  ]);
+  expect(requests[2]?.messages.at(-1)?.content).toBe("second");
 });

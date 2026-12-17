@@ -1,5 +1,7 @@
 # 多资产数据基础设施（基金 / 期货）
 
+> 依据：[`ingest-multi-asset.ts`](../../packages/db/src/scripts/ingest-multi-asset.ts) · [`schemas.ts`](../../packages/core/src/schemas.ts)
+
 本页记录 A股基金与期货从「注册表 → 标的入库 → 覆盖矩阵」的最小闭环，以及
 2026-12-11 迁移事故后的数据恢复口径。
 

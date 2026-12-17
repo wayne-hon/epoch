@@ -1,29 +1,7 @@
 import { eq } from "drizzle-orm";
-import {
-  type JsonValue,
-  KILL_SWITCH_FLAG_KEY,
-  type KillSwitchFlagValue,
-  systemFlags,
-} from "../schema/system-flags";
+import { type JsonValue, systemFlags } from "../schema/system-flags";
 import { toIsoString } from "../sqlite/time";
 import type { Db } from "../types";
-
-export { KILL_SWITCH_FLAG_KEY, type KillSwitchFlagValue };
-
-/**
- * Persistence for `system_flags` (see `schema/system-flags.ts`).
- *
- * Three narrow operations are exported and nothing else: read one flag, write
- * one flag (upsert, because a flag has no history of its own — transitions go to
- * the audit log), delete one flag. Domain rules such as "a freeze needs a named
- * actor and a reason" belong to the HTTP layer that owns the request; this module
- * only guarantees that what is stored is valid JSON and that timestamps round-trip
- * as ISO strings.
- *
- * There is intentionally no `listFlags()` yet: the platform has exactly one
- * operator-controlled switch, and a generic list endpoint would invite treating
- * this table as configuration.
- */
 
 /** One stored flag (repository contract uses ISO timestamps). */
 export interface SystemFlag<T extends JsonValue = JsonValue> {
@@ -143,84 +121,4 @@ export async function deleteFlag(db: Db, key: string): Promise<boolean> {
     .where(eq(systemFlags.key, normaliseKey(key)))
     .returning({ key: systemFlags.key });
   return deleted.length > 0;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Kill switch                                                                 */
-/* -------------------------------------------------------------------------- */
-
-/** Kill-switch state as exposed to callers (cleared/armed reads as defaults). */
-export interface KillSwitchState {
-  frozen: boolean;
-  reason: string | null;
-  /** ISO-8601 freeze instant; null while armed. */
-  since: string | null;
-  actorId: string | null;
-}
-
-/** The armed state: what a missing or legacy-shaped flag is read as. */
-export const ARMED_KILL_SWITCH: KillSwitchState = {
-  frozen: false,
-  reason: null,
-  since: null,
-  actorId: null,
-};
-
-function isJsonObject(value: JsonValue): value is { [key: string]: JsonValue } {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Defensive projection of the stored document.
- *
- * Reads never throw on a malformed flag: `frozen !== true` is treated as armed,
- * because a corrupt/missing flag must not invent a freeze (the failure mode of
- * blocking all paper writes forever). The freeze *path* is strict (it requires a
- * named actor and a reason before it writes); the read path is lenient.
- */
-export function toKillSwitchState(flag: SystemFlag | null): KillSwitchState {
-  if (!flag || !isJsonObject(flag.value)) return { ...ARMED_KILL_SWITCH };
-  const value = flag.value;
-  const frozen = value.frozen === true;
-  if (!frozen) {
-    return {
-      frozen: false,
-      reason: typeof value.reason === "string" ? value.reason : flag.reason,
-      since: null,
-      actorId: typeof value.actorId === "string" ? value.actorId : flag.updatedBy,
-    };
-  }
-  return {
-    frozen: true,
-    reason: typeof value.reason === "string" ? value.reason : flag.reason,
-    since: typeof value.since === "string" ? value.since : null,
-    actorId: typeof value.actorId === "string" ? value.actorId : flag.updatedBy,
-  };
-}
-
-/** Reads the current kill-switch state (armed when the flag was never written). */
-export async function getKillSwitch(db: Db): Promise<KillSwitchState> {
-  return toKillSwitchState(await getFlag<KillSwitchFlagValue>(db, KILL_SWITCH_FLAG_KEY));
-}
-
-/** Overwrites the stored kill-switch document; the caller owns the domain rules. */
-export async function setKillSwitch(
-  db: Db,
-  state: KillSwitchState,
-  input: { updatedBy: string; reason: string; updatedAt?: Date },
-): Promise<KillSwitchState> {
-  const value: KillSwitchFlagValue = {
-    frozen: state.frozen,
-    reason: state.reason,
-    actorId: state.actorId,
-    since: state.since,
-  };
-  const flag = await setFlag(db, {
-    key: KILL_SWITCH_FLAG_KEY,
-    value,
-    updatedBy: input.updatedBy,
-    reason: input.reason,
-    ...(input.updatedAt === undefined ? {} : { updatedAt: input.updatedAt }),
-  });
-  return toKillSwitchState(flag);
 }

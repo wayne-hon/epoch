@@ -1,6 +1,7 @@
 import type { EndpointDefinition } from "../definition";
 import { type EndpointRegistry, endpointRegistry } from "../registry";
 import { annotateEndpoints } from "../vendors";
+import { createBiyingCatalog } from "./biying-catalog";
 import { tradeDatesEndpoint } from "./calendar.trade-dates";
 import { biyingBseEndpoints } from "./cn.bse-biying";
 import { biyingAllQuoteEndpoint } from "./cn.quote-all-biying";
@@ -139,10 +140,7 @@ const builtinCatalog: readonly EndpointDefinition[] = [
   // existing free chain by default; opt in with `VENDOR_PRIORITY=fuyao`.
   fuyaoDailyEndpoint,
   fuyaoQuoteEndpoint,
-  // Eighth batch (2026-12-06): Biying (必盈数据) — the intended long-term main
-  // source, registered `probation` and last so the default capability chains are
-  // unchanged. `VENDOR_PRIORITY=biying` (or `biying,fuyao`) is the explicit
-  // opt-in; the licence sits in the request path, so it comes from BY_API_KEY.
+  // BY is preferred by the resolver when configured, not by registration order.
   biyingDailyEndpoint,
   biyingStoppriceEndpoint,
   biyingTicksEndpoint,
@@ -180,13 +178,7 @@ const builtinCatalog: readonly EndpointDefinition[] = [
   // because no second batch source exists, and a fake fallback would silently
   // split one request into N single-symbol calls.
   biyingBatchQuoteEndpoint,
-  // Twelfth batch (2026-12-06): Biying realtime index snapshot — the second
-  // member of `index.quote.cn` alongside Tencent and, unlike every other Biying
-  // endpoint, one that deliberately heads its capability when licensed: it
-  // declares `fallbacks: ["cn.index.quote.tencent"]`, so the richer feed (print
-  // clock, volume, turnover) is the chain's primary with the certified Tencent
-  // line as its declared spare. Without `BY_API_KEY` the vendor is excluded at
-  // resolution and the chain is exactly the Tencent-only chain it was before.
+  // BY index snapshot has a declared Tencent spare.
   biyingIndexQuoteEndpoint,
   // Thirteenth batch (2026-12-06): Biying 申万行业分类树 and 行业成分股 — the
   // first members of two new capabilities (`equity.industry.cn`,
@@ -195,12 +187,13 @@ const builtinCatalog: readonly EndpointDefinition[] = [
   // per-request live path; both are `probation` and declare no fallbacks.
   biyingIndustryTreeEndpoint,
   biyingIndustryMembersEndpoint,
-  // Fourteenth batch (2026-12-07): Bijing whole-market realtime snapshot 鈥?the
+  // Whole-market public snapshot: one request for the entire market.
   // single request that carries market capitalisation for every listed stock
   // (sz/lt). First member of quote.all.cn; consumed by the market map so
   // tiles can be sized by market cap instead of turnover. No fallbacks: no
   // other source answers the whole market in one call.
   biyingAllQuoteEndpoint,
+  ...createBiyingCatalog(),
 ];
 
 /**

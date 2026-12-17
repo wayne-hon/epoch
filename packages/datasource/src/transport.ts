@@ -7,6 +7,9 @@
  * casts once, in one place.
  */
 export interface FetchResponseLike {
+  readonly body?: ReadableStream<Uint8Array> | null;
+  readonly prefixOnly?: boolean;
+  readonly url?: string;
   readonly ok: boolean;
   readonly status: number;
   readonly headers?: { get(name: string): string | null };
@@ -21,6 +24,7 @@ export interface FetchInit {
   /** Request body (form-encoded string for the POST endpoints in this package). */
   body?: string;
   signal?: AbortSignal;
+  redirect?: "error";
 }
 
 export type FetchLike = (url: string, init?: FetchInit) => Promise<FetchResponseLike>;

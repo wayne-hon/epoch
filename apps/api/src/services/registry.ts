@@ -102,6 +102,7 @@ export async function registerValidationEvidence(
 
   const config = {
     engine: "walk_forward",
+    executionVersion: 2,
     symbol,
     fastPeriods,
     slowPeriods,

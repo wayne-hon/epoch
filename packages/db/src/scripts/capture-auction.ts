@@ -1,8 +1,7 @@
 /**
  * 集合竞价留痕采集（`auction_prints`）。
  *
- * 必盈逐笔接口只返回**最新交易日**（`?date=` 被忽略、路径式历史 502），历史竞价
- * 只能按日累积。本脚本每天收盘后跑一次：对每只标的请求逐笔，抽出两个撮合时点
+ * 默认使用最新逐笔。--date 只允许历史闭市日，按真实采集时刻补缺，不覆盖已留痕的场次。抽出两个撮合时点
  * （09:25 开盘竞价、15:00 收盘竞价）的价与量，幂等 upsert 入库。
  *
  * **只采集股票（asset_class = equity）**：
@@ -13,7 +12,7 @@
  *   已删除并在此收窄范围。
  *
  * 数据口径（与 `cn.equity.ticks_biying` 的解析器一致）：
- * - 开盘：`ts=0` 竞价行的最后一条（累计量的终值 = 竞价成交量）；
+ * - 开盘：09:25 的撮合记录，绝不用此前的指示量替代；
  * - 收盘：`15:00:00–15:00:59` 的撮合行（15:05+ 的盘后固定价格不算）；
  * - 金额不落库：厂商没有竞价成交额，`price × volume` 是估算，不进数据库。
  *
@@ -27,16 +26,23 @@
  */
 
 import { parseArgs } from "node:util";
+import { cnMarket, isMarketTradingDay } from "@epoch/core";
 import {
+  BIYING_TICKS_ARCHIVE_START,
+  BROKER_BOOK_ID,
+  BROKER_BOOK_LIMIT,
   createDatasourceClient,
   type DatasourceClient,
+  DatasourceError,
   registerBuiltinEndpoints,
+  stopFeed,
 } from "@epoch/datasource";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { createDatabase } from "../client";
 import { loadRootEnv } from "../load-env";
-import { upsertAuctionPrints } from "../repositories/auction";
+import { storeBrokerOpening, upsertAuctionPrints } from "../repositories/auction";
 import { getFeaturedWatchlist } from "../repositories/watchlists";
+import { auctionPrints } from "../schema/auction";
 import { instruments } from "../schema/instruments";
 import type { Db } from "../types";
 
@@ -52,6 +58,7 @@ interface Options {
   timeoutMs: number;
   /** Use the featured watchlist instead of the full market (intraday runs). */
   featured: boolean;
+  date?: string;
 }
 
 interface AuctionPayload {
@@ -83,6 +90,7 @@ function parseCli(argv: readonly string[]): Options {
     args: argv.filter((entry) => entry !== "--"),
     options: {
       symbols: { type: "string" },
+      date: { type: "string" },
       limit: { type: "string" },
       "dry-run": { type: "boolean" },
       json: { type: "boolean" },
@@ -104,6 +112,7 @@ function parseCli(argv: readonly string[]): Options {
     dryRun: values["dry-run"] === true,
     json: values.json === true,
     featured: values.featured === true,
+    date: values.date,
     timeoutMs: values.timeout === undefined ? 30_000 : Number(values.timeout),
   };
 }
@@ -141,8 +150,19 @@ async function main(): Promise<void> {
   loadRootEnv();
   process.env.DATASOURCE_DAILY_BUDGET ??= "12000";
   const options = parseCli(process.argv.slice(2));
+  if (options.date !== undefined && !options.date) throw Error("Invalid archive date");
   const startedAt = Date.now();
-  const handle = await createDatabase({ url: "sqlite://.data/epoch.sqlite", migrate: false });
+  const target = options.date ?? process.env.EPOCH_AUCTION_TARGET;
+  if (
+    options.date &&
+    (!/^\d{4}-\d{2}-\d{2}$/.test(options.date) ||
+      new Date(options.date).toISOString().slice(0, 10) !== options.date ||
+      options.date < BIYING_TICKS_ARCHIVE_START ||
+      options.date >= new Date(Date.now() + 28800000).toISOString().slice(0, 10) ||
+      !isMarketTradingDay(new Date(options.date), cnMarket.definition))
+  )
+    throw Error("Expected an archived trading day");
+  const handle = await createDatabase({ migrate: false, traceFeeds: !!options.date });
 
   const summary: Summary = {
     symbols: 0,
@@ -159,8 +179,42 @@ async function main(): Promise<void> {
 
   try {
     const client = resolveClient();
-    const symbols = await cnUniverse(handle.db, options);
+    const start = target ? Date.parse(`${target}T09:25:00+08:00`) : 0;
+    if (
+      target &&
+      !options.date &&
+      options.featured &&
+      startedAt >= start &&
+      startedAt < start + 300000 &&
+      !options.dryRun
+    ) {
+      const r = await client.run(
+        BROKER_BOOK_ID,
+        { limit: BROKER_BOOK_LIMIT },
+        { timeoutMs: 20000 },
+      );
+      const data = r.data as { rows: unknown[]; truncated: boolean };
+      if (data.truncated || !Array.isArray(data.rows)) throw Error("Incomplete broker book");
+      const saved = await storeBrokerOpening(handle.db, data.rows, target, Date.now());
+      console.log(
+        `[auction:receipt] ${JSON.stringify({ date: target, open: saved.observed, close: 0 })}`,
+      );
+      if (saved.observed < 1000 || saved.observed < saved.universe * 0.9) process.exitCode = 1;
+      return;
+    }
+    let symbols = await cnUniverse(handle.db, { ...options, limit: 0 });
     const idBySymbol = await instrumentIds(handle.db);
+    if (options.date) {
+      const complete = new Set(
+        (
+          await handle.db.all<[string]>(
+            sql`SELECT instrument_id FROM auction_prints WHERE date=${options.date} GROUP BY instrument_id HAVING count(*)=2`,
+          )
+        ).map((r) => r[0]),
+      );
+      symbols = symbols.filter((s) => !complete.has(idBySymbol.get(s) ?? ""));
+    }
+    if (options.limit > 0) symbols = symbols.slice(0, options.limit);
     summary.symbols = symbols.length;
 
     for (const [index, symbol] of symbols.entries()) {
@@ -172,14 +226,25 @@ async function main(): Promise<void> {
       }
       summary.attempted += 1;
       try {
-        const run = await client.run(ENDPOINT, { symbol }, { timeoutMs: options.timeoutMs });
+        const run = await client.run(
+          ENDPOINT,
+          { symbol, ...(options.date ? { date: options.date } : {}) },
+          { timeoutMs: options.timeoutMs },
+        );
         const payload = run.data as AuctionPayload;
-        if (typeof payload?.date !== "string" || payload.auction === undefined) {
+        if (
+          typeof payload?.date !== "string" ||
+          payload.auction === undefined ||
+          (target && payload.date !== target)
+        ) {
           summary.missing += 1;
           continue;
         }
         const prints = [];
-        if (payload.auction.open !== undefined) {
+        if (
+          payload.auction.open !== undefined &&
+          /^09:25:[0-5]\d$/.test(payload.auction.open.time)
+        ) {
           prints.push({
             instrumentId,
             date: payload.date,
@@ -193,7 +258,10 @@ async function main(): Promise<void> {
               : { curve: JSON.stringify(payload.auction.openCurve) }),
           });
         }
-        if (payload.auction.close !== undefined) {
+        if (
+          payload.auction.close !== undefined &&
+          /^15:00:[0-5]\d$/.test(payload.auction.close.time)
+        ) {
           prints.push({
             instrumentId,
             date: payload.date,
@@ -208,22 +276,32 @@ async function main(): Promise<void> {
           summary.missing += 1;
           continue;
         }
-        if (!options.dryRun) await upsertAuctionPrints(handle.db, prints);
-        if (payload.auction.open !== undefined) summary.capturedOpen += 1;
-        if (payload.auction.close !== undefined) summary.capturedClose += 1;
+        if (!options.dryRun) {
+          if (options.date) {
+            await handle.db
+              .insert(auctionPrints)
+              .values(
+                prints.map((p) => ({ ...p, source: "biying.archive", capturedAt: new Date() })),
+              )
+              .onConflictDoNothing();
+          } else await upsertAuctionPrints(handle.db, prints);
+        }
+        if (prints.some((p) => p.session === "open")) summary.capturedOpen += 1;
+        if (prints.some((p) => p.session === "close")) summary.capturedClose += 1;
         summary.dates[payload.date] = (summary.dates[payload.date] ?? 0) + 1;
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        if (reason.includes("got object")) {
-          // The vendor answers some instruments (SZSE indices) with an error
-          // object instead of a tick array: a coverage gap, not a failure.
-          summary.unsupported += 1;
-          continue;
-        }
+        const reason =
+          error instanceof DatasourceError
+            ? `${error.code}${error.httpStatus ? ` HTTP ${error.httpStatus}` : ""}`
+            : "capture_error";
         summary.failed += 1;
         summary.failures.push({ symbol, reason });
         if (summary.failures.length <= 20) {
           console.error(`[auction] FAIL ${symbol}: ${reason}`);
+        }
+        if (stopFeed(error) || (summary.attempted >= 10 && summary.failed === summary.attempted)) {
+          process.exitCode = 1;
+          break;
         }
       }
       if ((index + 1) % HEARTBEAT_EVERY === 0) {
@@ -240,7 +318,12 @@ async function main(): Promise<void> {
         `dates=${JSON.stringify(summary.dates)} ${Math.round(summary.durationMs / 1000)}s` +
         (options.dryRun ? " (dry-run)" : ""),
     );
-    if (options.json) console.log(JSON.stringify(summary));
+    if (options.json)
+      console.log(JSON.stringify({ ...summary, failures: summary.failures.slice(0, 20) }));
+    if (target && !options.dryRun)
+      console.log(
+        `[auction:receipt] ${JSON.stringify({ date: target, open: summary.capturedOpen, close: summary.capturedClose })}`,
+      );
     if (summary.failed > 0 && summary.capturedOpen === 0) process.exitCode = 1;
   } finally {
     await handle.close();

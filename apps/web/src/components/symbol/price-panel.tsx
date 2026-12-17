@@ -96,6 +96,7 @@ const OVERLAYS = [
   { key: "sma20" as const, label: "SMA 20", color: "bg-accent" },
   { key: "sma50" as const, label: "SMA 50", color: "bg-up" },
   { key: "sma200" as const, label: "SMA 200", color: "bg-warning" },
+  { key: "volume" as const, label: "VOL", color: "bg-muted" },
 ];
 
 const DRAWING_TOOLS: Array<{ value: DrawingKind; labelKey: TranslationKey }> = [
@@ -127,6 +128,57 @@ const TOOL_CLASS =
  * replaces this card's body; the rest of the symbol page keeps rendering. The
  * five-level order book moved to the page's right column so it is always visible.
  */
+function CostProfile({
+  snapshot,
+  height,
+  band,
+}: {
+  snapshot: NonNullable<ReturnType<typeof estimateChipsAsOf>>;
+  height: number;
+  band: string;
+}) {
+  const d = snapshot.distribution;
+  if (!d) return null;
+  const bins = d.bins;
+  const max = Math.max(...bins.map((b) => b.weight));
+  if (!max) return null;
+  const range = band === "90" ? d.cost90 : d.cost70;
+  return (
+    <div
+      data-chip-ladder="true"
+      className="flex w-[16%] max-w-40 shrink-0 flex-col border-l border-border/60 px-1 text-[10px] text-muted"
+      style={{ height }}
+    >
+      <span>{bins.at(-1)?.price.toFixed(2)}</span>
+      <svg
+        role="img"
+        aria-label={snapshot.date}
+        className="min-h-0 w-full flex-1"
+        viewBox={`0 0 100 ${bins.length}`}
+        preserveAspectRatio="none"
+      >
+        <title>{snapshot.date}</title>
+        {bins.map((b, i) => (
+          <rect
+            key={b.price}
+            x={0}
+            y={bins.length - i - 1}
+            width={(98 * b.weight) / max}
+            height={1.02}
+            fill="currentColor"
+            className={b.price <= snapshot.close ? "text-up" : "text-down"}
+            opacity={b.price >= range.low && b.price <= range.high ? 0.83 : 0.3}
+          >
+            <title>
+              {b.price.toFixed(2)} · {(100 * b.weight).toFixed(2)}%
+            </title>
+          </rect>
+        ))}
+      </svg>
+      <span>{bins[0]?.price.toFixed(2)}</span>
+    </div>
+  );
+}
 export function PricePanel({
   symbol,
   currency,
@@ -151,7 +203,7 @@ export function PricePanel({
   fallbackPrevClose?: number;
   /**
    * 自选面板的窄卡片变体：同样的标签页/画线/筹码，只把高度调小、去掉
-   * 「5日」「对比」两个在 1/4 屏里放不下的页签。**不是另一套图表**——
+   * 「对比」以避免嵌套分图。**不是另一套图表**——
    * 个股页与自选页渲染的是同一个组件，避免两处各自演化。
    */
   compact?: boolean;
@@ -164,14 +216,19 @@ export function PricePanel({
   const [tab, setTab] = useState<ChartTab>(defaultTab);
   const [period, setPeriod] = useState<IntradayPeriod>("today");
   const [interval, setIntervalValue] = useState<Interval>("1d");
-  const [overlays, setOverlays] = useState({ sma20: true, sma50: true, sma200: false });
+  const [overlays, setOverlays] = useState({
+    sma20: true,
+    sma50: true,
+    sma200: false,
+    volume: true,
+  });
   const [drawings, setDrawings] = useState<Drawing[]>([]);
   const [tool, setTool] = useState<DrawingKind | null>(null);
   const [candleHeight, setCandleHeight] = useState(420);
   // Chip ladder on the right of the daily chart: open/closed and the day it shows.
   // The toggle is a durable reader preference; the date is per session.
   const [chipsOpen, setChipsOpen] = useState(true);
-  const [auctionOpen, setAuctionOpen] = useState(true);
+  const [auctionOpen, setAuctionOpen] = useState(!compact);
   const [chipsDate, setChipsDate] = useState<string | null>(null);
   // Which cost band the ladder highlights (同花顺也提供 90% / 70% 两档).
   const [chipBand, setChipBand] = useState<"90" | "70">("90");
@@ -201,7 +258,8 @@ export function PricePanel({
   useEffect(() => {
     const stored = window.localStorage.getItem(CHIPS_PREF_KEY);
     if (stored === "0") setChipsOpen(false);
-    if (window.localStorage.getItem(AUCTION_PREF_KEY) === "0") setAuctionOpen(false);
+    if (window.localStorage.getItem(AUCTION_PREF_KEY) === "0" || window.innerWidth < 768)
+      setAuctionOpen(false);
   }, []);
 
   const toggleAuction = () => {
@@ -245,7 +303,7 @@ export function PricePanel({
     }
   };
 
-  const candles = useQuery(candlesQuery(symbol, interval, 500));
+  const candles = useQuery(candlesQuery(symbol, tab === "daily" ? interval : "1d", 500));
   /**
    * SMA overlays are a pure function of the candles we already render, so they are
    * computed here (same `smaOverlays` helper the API uses). That removes one
@@ -284,22 +342,12 @@ export function PricePanel({
     }),
   );
 
-  /**
-   * The five-day window's 0% reference: the close of the session *before* its
-   * first bar. Ten daily candles cover any 5-session window, and the lookup is
-   * skipped until the five-day tab is actually open.
-   */
-  const dailyCloses = useQuery({
-    ...candlesQuery(symbol, "1d", 10),
-    enabled: tab === "fiveDay",
-  });
-
   const intradayBlock = intraday.data;
   const intradayData = intradayBlock?.status === "ok" ? intradayBlock.data : undefined;
   const minuteBlock = minuteBars.data;
   const minuteData = minuteBlock?.status === "ok" ? minuteBlock.data : undefined;
   const fiveDayBars = minuteData?.bars ?? [];
-  const fiveDayBaseline = resolveFiveDayBaseline(fiveDayBars, dailyCloses.data?.candles ?? []);
+  const fiveDayBaseline = resolveFiveDayBaseline(fiveDayBars, candles.data?.candles ?? []);
   const periodLabel = INTRADAY_PERIODS.find((item) => item.value === period)?.labelKey;
 
   const badge =
@@ -319,7 +367,7 @@ export function PricePanel({
   })();
 
   const statusText = (() => {
-    if (tab === "compare") return t("sym.compare.hint");
+    if (tab === "compare") return "";
     if (tab === "daily") {
       if (candles.data) {
         return `${t("symbol.bars", { count: candles.data.candles.length })} · ${t("symbol.synthetic")}`;
@@ -362,14 +410,21 @@ export function PricePanel({
    * server call and no second source of truth. Only the daily candle tab has a
    * price axis to align with, so every other tab passes `null`.
    */
+  const chipsSupported = tab === "daily" ? interval === "1d" : tab === "fiveDay" || showToday;
+  const referenceDate =
+    tab === "daily"
+      ? chipsDate
+      : tab === "fiveDay"
+        ? fiveDayBars.at(-1)?.time.slice(0, 10)
+        : intradayData?.date;
   const chipsAsOf = useMemo(() => {
-    if (!chipsOpen || interval !== "1d") return null;
+    if (!chipsOpen || !chipsSupported) return null;
     return estimateChipsAsOf({
       candles: candles.data?.candles ?? [],
       floatShares: floatShares ?? null,
-      date: chipsDate,
+      date: referenceDate ?? null,
     });
-  }, [chipsOpen, candles.data, chipsDate, floatShares, interval, tab]);
+  }, [chipsOpen, candles.data, referenceDate, floatShares, chipsSupported]);
 
   const dailyBody = (
     <>
@@ -525,14 +580,6 @@ export function PricePanel({
         prevClose={intradayData.prevClose ?? fallbackPrevClose}
         currency={currency}
         height={intradayChartHeight}
-        chips={chipsAsOf?.distribution?.bins ?? null}
-        chipsAsOf={chipsAsOf?.date ?? null}
-        chipsClose={chipsAsOf?.close ?? null}
-        chipsBand={
-          chipBand === "90"
-            ? (chipsAsOf?.distribution?.cost90 ?? null)
-            : (chipsAsOf?.distribution?.cost70 ?? null)
-        }
         auction={intradayData.auction ?? null}
         auctionOpen={auctionOpen}
       />
@@ -597,8 +644,7 @@ export function PricePanel({
    * 这里回落到日 K 并显式说明，比让默认视图白屏诚实得多。
    */
   const intradayDown = intradayBlock?.status === "unavailable";
-  const showDailyFallback =
-    tab === "intraday" && intradayDown && (candles.data?.candles.length ?? 0) > 0;
+  const showDailyFallback = showToday && intradayDown && (candles.data?.candles.length ?? 0) > 0;
 
   const compareBody = <ComparePanel symbol={symbol} height={candleChartHeight} />;
 
@@ -611,24 +657,23 @@ export function PricePanel({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className={SEGMENTED_CLASS} role="tablist" aria-label={t("symbol.chart.view")}>
-            {(compact
-              ? CHART_TABS.filter((item) => item.value === "intraday" || item.value === "daily")
-              : CHART_TABS
-            ).map((item) => {
-              const active = tab === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(item.value)}
-                  className={cn(SEGMENT_CLASS, active ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
-                >
-                  {t(item.labelKey)}
-                </button>
-              );
-            })}
+            {(compact ? CHART_TABS.filter((item) => item.value !== "compare") : CHART_TABS).map(
+              (item) => {
+                const active = tab === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTab(item.value)}
+                    className={cn(SEGMENT_CLASS, active ? SEGMENT_ACTIVE : SEGMENT_IDLE)}
+                  >
+                    {t(item.labelKey)}
+                  </button>
+                );
+              },
+            )}
           </div>
 
           {tab === "daily" ? (
@@ -648,7 +693,7 @@ export function PricePanel({
                 );
               })}
             </fieldset>
-          ) : (
+          ) : tab === "intraday" ? (
             <fieldset className={SEGMENTED_CLASS} aria-label={t("symbol.intraday.periodLabel")}>
               {INTRADAY_PERIODS.map((item) => {
                 const active = period === item.value;
@@ -665,7 +710,7 @@ export function PricePanel({
                 );
               })}
             </fieldset>
-          )}
+          ) : null}
         </div>
       </CardHeader>
 
@@ -759,7 +804,7 @@ export function PricePanel({
         )}
         <span className="flex min-w-0 items-center justify-end gap-2 text-[10px] text-faint">
           {/* 开盘竞价：图的左侧明细栏，与筹码峰同级的开关。 */}
-          {tab === "intraday" && intradayData?.auction !== undefined ? (
+          {showToday && intradayData?.auction !== undefined ? (
             <button
               type="button"
               aria-pressed={auctionOpen}
@@ -775,23 +820,25 @@ export function PricePanel({
             </button>
           ) : null}
           {/* 筹码峰：画在图的右侧、与价格轴同高；点 K 线可切到该交易日的形态。 */}
-          <button
-            type="button"
-            aria-pressed={chipsOpen}
-            onClick={toggleChips}
-            className={cn(
-              TOOL_CLASS,
-              chipsOpen
-                ? "border-accent/60 bg-accent/10 text-accent"
-                : "border-border/60 bg-transparent text-faint hover:text-muted",
-            )}
-          >
-            {t("sym.chips.chartToggle")}
-          </button>
-          {chipsOpen ? (
+          {chipsSupported && (
+            <button
+              type="button"
+              aria-pressed={chipsOpen}
+              onClick={toggleChips}
+              className={cn(
+                TOOL_CLASS,
+                chipsOpen
+                  ? "border-accent/60 bg-accent/10 text-accent"
+                  : "border-border/60 bg-transparent text-faint hover:text-muted",
+              )}
+            >
+              {t("sym.chips.chartToggle")}
+            </button>
+          )}
+          {chipsOpen && chipsSupported ? (
             <span className="num inline-flex items-center gap-1 text-[9px] text-faint">
               {t("sym.chips.chartAsOf", { date: chipsAsOf?.date ?? "—" })}
-              {chipsDate !== null ? (
+              {tab === "daily" && chipsDate !== null ? (
                 <button
                   type="button"
                   onClick={() => setChipsDate(null)}
@@ -810,20 +857,27 @@ export function PricePanel({
         </span>
       </div>
       <div className={compact ? "min-h-0 flex-1 overflow-hidden p-1.5" : "p-1.5"}>
-        {tab === "daily"
-          ? dailyBody
-          : tab === "compare"
-            ? compareBody
-            : tab === "fiveDay"
-              ? fiveDayBody
-              : showDailyFallback
-                ? [
-                    <p key="note" className="mb-1 text-[10px] leading-relaxed text-warning">
-                      {t("sym.intraday.fallbackDaily")}
-                    </p>,
-                    dailyBody,
-                  ]
-                : intradayChartBody}
+        <div className="flex min-w-0">
+          <div className="min-w-0 flex-1">
+            {showDailyFallback && (
+              <p className="mb-1 text-[10px] leading-relaxed text-warning">
+                {t("sym.intraday.fallbackDaily")}
+              </p>
+            )}
+            {tab === "daily" || showDailyFallback
+              ? dailyBody
+              : tab === "compare"
+                ? compareBody
+                : tab === "fiveDay"
+                  ? fiveDayBody
+                  : intradayChartBody}
+          </div>
+          {chipsAsOf?.distribution &&
+            !showDailyFallback &&
+            ((showToday && intradayData) || (tab === "fiveDay" && fiveDayBars.length > 0)) && (
+              <CostProfile snapshot={chipsAsOf} height={intradayChartHeight} band={chipBand} />
+            )}
+        </div>
       </div>
       {chipsOpen && chipsAsOf?.distribution ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 px-2 py-1 text-[9px]">

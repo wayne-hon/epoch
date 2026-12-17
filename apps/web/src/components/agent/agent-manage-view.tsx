@@ -1,4 +1,5 @@
 "use client";
+import { enabledTools, NO_TOOLS, skillTools } from "@epoch/agent/capabilities";
 
 import { Badge, Button, Card, CardHeader, CardTitle, cn } from "@epoch/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +14,7 @@ import {
   updateAgentPreset,
 } from "@/lib/agent-presets";
 import { useI18n } from "@/lib/i18n";
-import { ToolParamEditor } from "./agent-tool-params";
+import { type Entry, Inspector } from "./inspector";
 
 interface Draft {
   tools: string[];
@@ -64,7 +65,13 @@ export function AgentManageView() {
   const [newName, setNewName] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [view, setView] = useState<"installed" | "discover">("installed");
-  const [detailTool, setDetailTool] = useState<AgentToolInfo | null>(null);
+  const [windows, setWindows] = useState<Entry[]>([]);
+  function open(entry: Entry) {
+    setWindows((prev) => [
+      ...prev.filter((x) => x.kind !== entry.kind || x.id !== entry.id),
+      entry,
+    ]);
+  }
 
   const selected = useMemo(
     () => presets.find((preset) => preset.id === selectedId) ?? presets[0] ?? null,
@@ -72,6 +79,7 @@ export function AgentManageView() {
   );
 
   useEffect(() => {
+    setWindows([]);
     if (selected !== null) {
       setDraft({
         tools: selected.tools,
@@ -84,11 +92,21 @@ export function AgentManageView() {
     }
   }, [selected?.id]);
 
-  const allToolNames = (catalog?.tools ?? []).map((tool) => tool.name);
-  const effectiveTools =
-    draft.tools.length === 0
-      ? allToolNames
-      : draft.tools.filter((name) => allToolNames.includes(name));
+  const members = new Set(catalog?.mcpServers.flatMap((server) => server.tools));
+  const required = skillTools(draft.skills);
+  const groupTools = (catalog?.mcpServers ?? [])
+    .filter((group) => draft.mcpServers.includes(group.id))
+    .flatMap((group) => group.tools)
+    .concat(required);
+  function dependency(name: string) {
+    return catalog?.skills
+      .filter((s) => draft.skills.includes(s.id) && skillTools([s.id]).includes(name))
+      .map((s) => (zh ? s.name : (s.nameEn ?? s.name)))
+      .join(" · ");
+  }
+  const effectiveTools = enabledTools(catalog?.tools ?? [], draft.tools, groupTools).map(
+    (tool) => tool.name,
+  );
   const dirty =
     selected !== null &&
     (draft.systemPrompt !== selected.systemPrompt ||
@@ -100,15 +118,12 @@ export function AgentManageView() {
         JSON.stringify([...selected.mcpServers].sort()));
 
   function toggleTool(name: string): void {
-    if (draft.tools.length === 0) {
-      setDraft((current) => ({ ...current, tools: allToolNames.filter((item) => item !== name) }));
-      return;
-    }
     setDraft((current) => {
-      const next = current.tools.includes(name)
-        ? current.tools.filter((item) => item !== name)
-        : [...current.tools, name];
-      return { ...current, tools: next.length === allToolNames.length ? [] : next };
+      const direct = enabledTools(catalog?.tools ?? [], current.tools).map((tool) => tool.name);
+      const next = direct.includes(name)
+        ? direct.filter((item) => item !== name)
+        : [...direct, name];
+      return { ...current, tools: next.length ? next : [NO_TOOLS] };
     });
   }
 
@@ -126,7 +141,7 @@ export function AgentManageView() {
     draft.model.trim().length === 0 ? null : draft.model.trim();
 
   async function save(): Promise<void> {
-    if (selected === null || selected.builtin || busy) return;
+    if (!selected || busy) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -222,7 +237,7 @@ export function AgentManageView() {
           <input
             value={draft.model}
             onChange={(event) => setDraft((current) => ({ ...current, model: event.target.value }))}
-            disabled={selected?.builtin === true}
+            disabled={busy}
             placeholder={t("agentManage.modelPlaceholder")}
             aria-label={t("agentManage.modelLabel")}
             className="h-7 w-36 rounded border border-border/70 bg-surface px-2 font-mono text-[10px] text-foreground disabled:opacity-50"
@@ -243,31 +258,25 @@ export function AgentManageView() {
           <Button size="sm" variant="outline" onClick={() => setNewOpen((open) => !open)}>
             <Plus className="size-3" /> {t("agentManage.newMode")}
           </Button>
+          <Button size="sm" variant="accent" disabled={!dirty || busy} onClick={() => void save()}>
+            <Save className="size-3" />
+            {t("agentManage.save")}
+          </Button>
           {selected?.builtin ? (
             <Button size="sm" variant="outline" onClick={() => void copyToCustom()} disabled={busy}>
               <Copy className="size-3" /> {t("agentManage.copyToCustom")}
             </Button>
           ) : (
-            <>
-              <Button
-                size="sm"
-                variant="accent"
-                onClick={() => void save()}
-                disabled={!dirty || busy}
-              >
-                <Save className="size-3" /> {busy ? t("agentManage.saving") : t("agentManage.save")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void removeMode()}
-                disabled={busy}
-                aria-label={t("agentManage.delete")}
-                title={t("agentManage.delete")}
-              >
-                <Trash2 className="size-3" />
-              </Button>
-            </>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void removeMode()}
+              disabled={busy}
+              aria-label={t("agentManage.delete")}
+              title={t("agentManage.delete")}
+            >
+              <Trash2 className="size-3" />
+            </Button>
           )}
         </div>
       </div>
@@ -298,7 +307,7 @@ export function AgentManageView() {
         </div>
         {notice === null ? null : <span className="text-[10px] text-accent">{notice}</span>}
         {selected?.builtin ? (
-          <span className="text-[10px] text-faint">{t("agentManage.builtinReadonly")}</span>
+          <span className="text-[10px] text-faint">{t("agentManage.personal")}</span>
         ) : null}
       </div>
 
@@ -337,18 +346,20 @@ export function AgentManageView() {
               <span className="text-[9px] text-faint">{t("agentManage.toolsHint")}</span>
             </CardHeader>
             <div className="divide-y divide-border/50">
-              {(catalog?.tools ?? []).map((tool) => (
-                <SwitchRow
-                  key={tool.name}
-                  title={toolTitle(tool)}
-                  subtitle={`${tool.name} · ${zh ? (tool.descriptionZh ?? tool.description) : tool.description}`}
-                  checked={effectiveTools.includes(tool.name)}
-                  disabled={selected?.builtin === true}
-                  onChange={() => toggleTool(tool.name)}
-                  label={tool.name}
-                  onOpen={() => setDetailTool(tool)}
-                />
-              ))}
+              {(catalog?.tools ?? [])
+                .filter((tool) => !members.has(tool.name))
+                .map((tool) => (
+                  <SwitchRow
+                    key={tool.name}
+                    title={toolTitle(tool)}
+                    subtitle={`${tool.name} · ${dependency(tool.name) || (zh ? (tool.descriptionZh ?? tool.description) : tool.description)}`}
+                    checked={effectiveTools.includes(tool.name)}
+                    disabled={busy || groupTools.includes(tool.name)}
+                    onChange={() => toggleTool(tool.name)}
+                    label={tool.name}
+                    onOpen={() => open({ kind: "tool", id: tool.name })}
+                  />
+                ))}
             </div>
           </Card>
 
@@ -360,15 +371,46 @@ export function AgentManageView() {
               </CardHeader>
               <div className="divide-y divide-border/50">
                 {(catalog?.mcpServers ?? []).map((server) => (
-                  <SwitchRow
-                    key={server.id}
-                    title={zh ? server.name : (server.nameEn ?? server.name)}
-                    subtitle={`${server.id} · ${server.tools.length} ${t("agentManage.toolsCount")} · ${zh ? server.description : (server.descriptionEn ?? server.description)}`}
-                    checked={draft.mcpServers.includes(server.id)}
-                    disabled={selected?.builtin === true}
-                    onChange={() => toggleList("mcpServers", server.id)}
-                    label={server.id}
-                  />
+                  <div key={server.id}>
+                    <SwitchRow
+                      key={server.id}
+                      title={zh ? server.name : (server.nameEn ?? server.name)}
+                      subtitle={`${server.id} · ${server.tools.length} ${t("agentManage.toolsCount")} · ${zh ? server.description : (server.descriptionEn ?? server.description)}`}
+                      checked={draft.mcpServers.includes(server.id)}
+                      disabled={busy}
+                      onOpen={() => open({ kind: "mcp", id: server.id })}
+                      onChange={() => toggleList("mcpServers", server.id)}
+                      label={server.id}
+                    />
+                    <details className="ml-3 border-l border-border pl-2 pb-2">
+                      <summary className="cursor-pointer text-[11px] text-muted">
+                        {t("agentManage.activeTools")} ·{" "}
+                        {server.tools.filter((name) => effectiveTools.includes(name)).length}/
+                        {server.tools.length}
+                      </summary>
+                      {server.tools.map((name) => {
+                        const tool = catalog?.tools.find((t) => t.name === name);
+                        return tool ? (
+                          <SwitchRow
+                            key={name}
+                            title={toolTitle(tool)}
+                            subtitle={[
+                              name,
+                              dependency(name),
+                              draft.mcpServers.includes(server.id) ? server.name : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                            checked={effectiveTools.includes(name)}
+                            disabled={busy || groupTools.includes(name)}
+                            label={name}
+                            onChange={() => toggleTool(name)}
+                            onOpen={() => open({ kind: "tool", id: name })}
+                          />
+                        ) : null;
+                      })}
+                    </details>
+                  </div>
                 ))}
               </div>
             </Card>
@@ -383,9 +425,10 @@ export function AgentManageView() {
                   <SwitchRow
                     key={skill.id}
                     title={zh ? skill.name : (skill.nameEn ?? skill.name)}
-                    subtitle={`${skill.id} · ${zh ? skill.description : (skill.descriptionEn ?? skill.description)}`}
+                    subtitle={`${zh ? skill.description : (skill.descriptionEn ?? skill.description)} · ${skillTools([skill.id]).join(" · ")}`}
                     checked={draft.skills.includes(skill.id)}
-                    disabled={selected?.builtin === true}
+                    disabled={busy}
+                    onOpen={() => open({ kind: "skill", id: skill.id })}
                     onChange={() => toggleList("skills", skill.id)}
                     label={skill.id}
                   />
@@ -405,7 +448,7 @@ export function AgentManageView() {
                 onChange={(event) =>
                   setDraft((current) => ({ ...current, systemPrompt: event.target.value }))
                 }
-                disabled={selected?.builtin === true}
+                disabled={busy}
                 rows={3}
                 placeholder={t("agentManage.promptPlaceholder")}
                 className="w-full resize-none bg-transparent px-2 py-1.5 font-mono text-[10px] leading-relaxed text-foreground outline-none disabled:opacity-60"
@@ -451,10 +494,10 @@ export function AgentManageView() {
                   title={toolTitle(tool)}
                   subtitle={`${tool.name} · ${t("agentManage.usageCount", { count: tool.usage ?? 0 })}`}
                   checked={effectiveTools.includes(tool.name)}
-                  disabled={selected?.builtin === true}
+                  disabled={busy}
                   onChange={() => toggleTool(tool.name)}
                   label={tool.name}
-                  onOpen={() => setDetailTool(tool)}
+                  onOpen={() => open({ kind: "tool", id: tool.name })}
                 />
               ))}
             </div>
@@ -462,53 +505,44 @@ export function AgentManageView() {
         </div>
       )}
 
-      {detailTool === null ? null : (
-        <div className="fixed inset-0 z-50 flex">
-          <button
-            type="button"
-            aria-label={t("agentManage.close")}
-            className="flex-1 bg-black/40"
-            onClick={() => setDetailTool(null)}
+      {catalog &&
+        windows.map((entry, index) => (
+          <Inspector
+            presets={presets}
+            leader={selected?.name ?? ""}
+            key={entry.kind + entry.id}
+            entry={entry}
+            index={index}
+            catalog={catalog}
+            defaults={draft.toolDefaults}
+            enabled={
+              entry.kind === "tool"
+                ? effectiveTools.includes(entry.id)
+                : entry.kind === "skill"
+                  ? draft.skills.includes(entry.id)
+                  : draft.mcpServers.includes(entry.id)
+            }
+            locked={busy || (entry.kind === "tool" && groupTools.includes(entry.id))}
+            toggle={() =>
+              entry.kind === "tool"
+                ? toggleTool(entry.id)
+                : toggleList(entry.kind === "skill" ? "skills" : "mcpServers", entry.id)
+            }
+            open={open}
+            close={() => setWindows((prev) => prev.filter((e) => e !== entry))}
+            change={(name, key, value) =>
+              setDraft((state) => {
+                const next = { ...state.toolDefaults };
+                const args = { ...next[name] };
+                if (value === undefined) delete args[key];
+                else args[key] = value;
+                if (Object.keys(args).length) next[name] = args;
+                else delete next[name];
+                return { ...state, toolDefaults: next };
+              })
+            }
           />
-          <aside className="flex h-full w-full max-w-[420px] flex-col border-l border-border/70 bg-background">
-            <header className="flex items-center justify-between border-b border-border/70 px-3 py-2">
-              <span className="text-xs font-medium text-foreground">{toolTitle(detailTool)}</span>
-              <Button size="sm" variant="ghost" onClick={() => setDetailTool(null)}>
-                {t("agentManage.close")}
-              </Button>
-            </header>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3 text-[11px]">
-              <p className="font-mono text-[10px] text-faint">{detailTool.name}</p>
-              <p className="mt-1 text-muted">
-                {zh ? (detailTool.descriptionZh ?? detailTool.description) : detailTool.description}
-              </p>
-              <p className="mt-2 text-[10px] text-faint">
-                {t("agentManage.detailUsage", { count: detailTool.usage ?? 0 })}
-              </p>
-              <ToolParamEditor
-                tool={detailTool}
-                values={draft.toolDefaults[detailTool.name] ?? {}}
-                disabled={selected?.builtin === true}
-                onChange={(key, value) =>
-                  setDraft((state) => {
-                    const next = { ...state.toolDefaults };
-                    const toolValues = { ...(next[detailTool.name] ?? {}) };
-                    if (value === undefined) delete toolValues[key];
-                    else toolValues[key] = value;
-                    if (Object.keys(toolValues).length === 0) delete next[detailTool.name];
-                    else next[detailTool.name] = toolValues;
-                    return { ...state, toolDefaults: next };
-                  })
-                }
-              />
-              <h3 className="mt-3 text-[10px] text-faint">{t("agentManage.detailParams")}</h3>
-              <pre className="mt-1 max-h-[60vh] overflow-auto rounded border border-border/60 bg-surface/60 p-2 font-mono text-[9px] leading-relaxed text-foreground/90">
-                {JSON.stringify(detailTool.parameters ?? {}, null, 2)}
-              </pre>
-            </div>
-          </aside>
-        </div>
-      )}
+        ))}
     </div>
   );
 }

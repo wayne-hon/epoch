@@ -49,6 +49,30 @@ export async function newestCandleDate(db: Db): Promise<string | null> {
   return formatDataDate(new Date(newest));
 }
 
+export function auctionDataDate(
+  output: string,
+  session: NonNullable<JobDefinition["auctionSession"]>,
+  target: string,
+) {
+  // The capture script prints one bounded, per-run receipt after all writes. Never
+  // borrow another run's rows, or infer success from yesterday's daily candles.
+  const line = output.split(/\r?\n/).findLast((s) => s.startsWith("[auction:receipt] "));
+  if (!line) return null;
+  try {
+    const data = JSON.parse(line.slice("[auction:receipt] ".length));
+    const valid = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+    if (
+      data.date !== target ||
+      (session !== "close" && !valid(data.open)) ||
+      (session !== "open" && !valid(data.close))
+    )
+      return null;
+    return target;
+  } catch {
+    return null;
+  }
+}
+
 function summarizeOutput(output: string): string | null {
   const lines = output
     .split(/\r?\n/)
@@ -105,7 +129,7 @@ export async function runJob(
       jobId: definition.id,
       status: "skipped",
       durationMs: null,
-      dataDate: await newestCandleDate(db),
+      dataDate: definition.auctionSession ? null : await newestCandleDate(db),
       summary: "another attempt is still running",
       error: null,
       outputTail: null,
@@ -114,12 +138,13 @@ export async function runJob(
 
   const runId = options.runId ?? randomUUID();
   const startedAt = Date.now();
+  const target = formatDataDate(new Date(startedAt));
   await startJobRun(db, {
     id: runId,
     jobId: definition.id,
     trigger,
     startedAt,
-    dataDate: await newestCandleDate(db),
+    dataDate: definition.auctionSession ? null : await newestCandleDate(db),
   });
   log(`[jobs] start ${definition.id} (${trigger}) run=${runId}`);
 
@@ -131,7 +156,12 @@ export async function runJob(
 
   const child = spawn(pnpmBinary(), args, {
     cwd: repoRoot,
-    env: { ...process.env, ...definition.env },
+    env: {
+      ...process.env,
+      ...definition.env,
+      EPOCH_JOB_RUN_ID: runId,
+      ...(definition.auctionSession && { EPOCH_AUCTION_TARGET: target }),
+    },
     shell: process.platform === "win32",
     windowsHide: true,
   });
@@ -165,13 +195,18 @@ export async function runJob(
   clearTimeout(timer);
 
   const finishedAt = Date.now();
-  const dataDate = await newestCandleDate(db);
-  const status: JobOutcomeStatus = timedOut ? "failed" : exitCode === 0 ? "ok" : "failed";
+  const dataDate = definition.auctionSession
+    ? auctionDataDate(tail, definition.auctionSession, target)
+    : await newestCandleDate(db);
+  const missingPrints = definition.auctionSession && !dataDate;
+  const status: JobOutcomeStatus = timedOut || exitCode !== 0 || missingPrints ? "failed" : "ok";
   const error = timedOut
     ? `timed out after ${Math.round(definition.timeoutMs / 1000)}s`
-    : status === "failed"
-      ? `exit code ${exitCode ?? "null"}`
-      : null;
+    : missingPrints
+      ? `No verified ${definition.auctionSession} auction capture for ${target}`
+      : status === "failed"
+        ? `exit code ${exitCode ?? "null"}`
+        : null;
   const summary = summarizeOutput(tail);
 
   await finishJobRun(db, {

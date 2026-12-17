@@ -119,7 +119,7 @@ export async function enforceRole(
 /**
  * Middleware form of {@link enforceRole}.
  *
- * Handy for a whole path prefix (`app.use("/api/v1/paper/*", ...)`) or for a
+ * Handy for a whole path prefix (`app.use("/api/v1/research/*", ...)`) or for a
  * method-scoped wrapper at the start of a route module.
  */
 export function requireRole(

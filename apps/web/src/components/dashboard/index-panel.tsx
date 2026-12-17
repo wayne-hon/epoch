@@ -105,14 +105,6 @@ export function IndexPanel({
             <QuoteStatusBadge badge={stripBadge} time={stripTime} showTime={false} />
           ) : null
         }
-        action={
-          <Link
-            href="/markets"
-            className="text-[9px] leading-4 text-faint transition-colors hover:text-accent"
-          >
-            {t("home.allMarkets")}
-          </Link>
-        }
         className="order-1 shrink-0"
         bodyClassName="p-1"
       >

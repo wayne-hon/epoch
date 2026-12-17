@@ -1,5 +1,7 @@
 # 系统配置与数据源调用规则
 
+> 依据：[`system-config.ts`](../../apps/api/src/services/system-config.ts) · [`system-config.ts`](../../apps/api/src/routes/system-config.ts) · [`system-config.ts`](../../apps/web/src/lib/system-config.ts)
+
 系统配置页（`/system/config`）只保存**进程级运行参数**，数据源的调用规则归属
 数据源页（`/system/sources`），两者边界如下。
 

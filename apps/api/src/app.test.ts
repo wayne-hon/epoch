@@ -174,6 +174,21 @@ describe("agent", () => {
     ]);
     const replaced = await listAgentMessages(handle.db, session.id);
     expect(replaced.map((message) => message.role)).toEqual(["system", "summary"]);
+    const date = new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+    const events = await agentApp.request(`/api/v1/agent/automation-events?date=${date}`);
+    expect(events.status).toBe(200);
+    const board = (await events.json()) as { tasks: unknown[]; events: { status: string }[] };
+    expect(board.tasks.length).toBeGreaterThan(0);
+    expect(board.events.map((e) => e.status)).toEqual(expect.arrayContaining(["running", "ok"]));
+    const path = `/api/v1/agent/sessions/${session.id}`;
+    const removed = await agentApp.request(`${path}/workspace`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "delete", confirm: session.id }),
+    });
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ session: null });
+    expect((await agentApp.request(path)).status).toBe(404);
   });
 });
 

@@ -1,4 +1,5 @@
 import { AgentMessageOpenAPISchema } from "@epoch/agent";
+import { type Effort, efforts } from "@epoch/agent/workspace";
 import type { TeamRun } from "@epoch/core";
 import { AGENT_USAGE_ROLES } from "@epoch/db";
 import { z } from "zod";
@@ -19,12 +20,17 @@ import {
  */
 
 export const AgentSessionSchema = z.object({
+  workspaceId: z.uuid().nullable(),
+  effort: z.enum(efforts),
+  archived: z.boolean(),
+  parentId: z.string().nullable(),
   id: z.uuid(),
   title: z.string(),
   model: z.string(),
   provider: z.string(),
   /** 专家模式（preset）id；null = 标准模式。 */
   presetId: z.string().nullable(),
+  enabledTools: z.array(z.string()).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   running: z.boolean(),
@@ -46,7 +52,11 @@ export const AgentSessionDetailSchema = AgentSessionSchema.extend({
   budget: AgentBudgetSchema,
 });
 
-export const AgentSessionListSchema = z.object({ sessions: z.array(AgentSessionSchema) });
+export const AgentSessionListSchema = z.object({
+  workspaces: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  models: z.array(z.string()),
+  sessions: z.array(AgentSessionSchema),
+});
 
 /**
  * One session's token usage as returned by `GET /api/v1/agent/usage`.
@@ -132,6 +142,7 @@ export const AgentUsageQuerySchema = z.object({
 });
 
 export const CreateSessionSchema = z.object({
+  workspaceId: z.uuid().nullable().optional(),
   title: z.string().trim().max(80).optional(),
   /** Expert mode chosen at creation; omitted = standard. */
   presetId: z.string().min(1).optional(),
@@ -223,20 +234,30 @@ export const TeamGateBodySchema = z.object({
 });
 
 export function toSessionDto(session: {
+  workspaceId: string | null;
+  effort: Effort;
+  archived: boolean;
+  parentId: string | null;
   id: string;
   title: string;
   model: string;
   provider: string;
   presetId: string | null;
+  enabledTools?: string[];
   createdAt: string;
   updatedAt: string;
 }) {
   return {
+    workspaceId: session.workspaceId,
+    effort: session.effort,
+    archived: session.archived,
+    parentId: session.parentId,
     id: session.id,
     title: session.title,
     model: session.model,
     provider: session.provider,
     presetId: session.presetId,
+    ...(session.enabledTools ? { enabledTools: session.enabledTools } : {}),
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     running: false,

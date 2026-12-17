@@ -1,3 +1,4 @@
+import { releaseKey } from "./biying-schedule";
 import { type CacheSource, endpointCacheKey, TtlCache } from "./cache";
 import {
   type CapabilityChain,
@@ -12,10 +13,12 @@ import type {
   EndpointSummary,
   EndpointTier,
 } from "./definition";
+import { countRows } from "./definition";
 import { DatasourceError, type DatasourceErrorCode, formatIssues, issuePaths } from "./errors";
 import {
   type EndpointExecution,
   type ExecutionAttempt,
+  executeEndpoint,
   executeEndpointWithFallbacks,
 } from "./execute";
 import { HostGovernor, type HostState } from "./host-policy";
@@ -26,7 +29,7 @@ import {
   type RunnableEndpoint,
 } from "./registry";
 import type { FetchLike } from "./transport";
-import { defaultVendorEnv, type VendorEnv, vendorOf } from "./vendors";
+import { defaultVendorEnv, disabledVendorIds, type VendorEnv, vendorOf } from "./vendors";
 
 export interface DatasourceClientOptions {
   /** Registry to read from; defaults to the process-wide registry. */
@@ -201,6 +204,8 @@ export class DatasourceClient {
     options: RunEndpointOptions,
   ): Promise<EndpointRun> {
     const id = definition.id;
+    if (definition.vendor === "biying" && disabledVendorIds(this.vendorEnv()).has("biying"))
+      throw new DatasourceError("blocked_endpoint", "Biying is disabled.");
     const fallbacks = definition.fallbacks ?? [];
     // A blocked endpoint with no alternative keeps the legacy hard refusal;
     // with fallbacks declared the chain records `blocked_endpoint` and tries
@@ -217,7 +222,7 @@ export class DatasourceClient {
     // The cache key stays the *primary* id even when a fallback served the
     // call, so the same query has one entry no matter which source answered.
     if (ttlMs > 0) {
-      const key = endpointCacheKey(id, normalised);
+      const key = endpointCacheKey(id + releaseKey(id, this.now()), normalised);
       const outcome = await this.cache.fetch(key, ttlMs, () =>
         this.execute(definition, normalised, options),
       );
@@ -266,7 +271,7 @@ export class DatasourceClient {
     options: RunEndpointOptions,
   ): Promise<EndpointRun> {
     const chain = this.resolveCapability(capability);
-    if (chain.endpoints.length === 0) {
+    if (chain.endpoints.length === 0 && chain.excluded.length === 0) {
       throw new DatasourceError(
         "unknown_endpoint",
         `Unknown endpoint or capability "${capability}"; only registered endpoints and annotated capabilities can be executed.`,
@@ -287,7 +292,10 @@ export class DatasourceClient {
     let execution: EndpointExecution;
     let source: CacheSource;
     if (ttlMs > 0) {
-      const key = endpointCacheKey(`capability:${capability}`, normalised);
+      const key = endpointCacheKey(
+        capabilityCacheId(capability, chain.endpoints, primary.id, this.now()),
+        normalised,
+      );
       const outcome = await this.cache.fetch(key, ttlMs, () =>
         this.executeChain(definitions, normalised, options),
       );
@@ -323,6 +331,42 @@ export class DatasourceClient {
     };
   }
 
+  /** Explicit publisher update: never substitute a different vendor, never prime empty data. */
+  async refreshFeed(id: string, params: EndpointParams) {
+    const e = this.registry.require(id);
+    if (
+      e.vendor !== "biying" ||
+      !e.capability ||
+      e.tier === "blocked" ||
+      this.resolveCapability(e.capability).primary !== id
+    )
+      throw new DatasourceError("blocked_endpoint", "Feed is not active");
+    const values = validateParams(e, params);
+    const at = this.now();
+    const result = await executeEndpoint(e, values, {
+      trigger: "subscription",
+      fetchImpl: this.fetchImpl,
+      governor: this.governor,
+      now: this.now,
+    });
+    const rows = countRows(result.data);
+    const chain = this.resolveCapability(e.capability);
+    const partial =
+      (result.data as { truncated?: boolean })?.truncated === true ||
+      Number((result.data as { skipped?: number })?.skipped) > 0;
+    if (rows && chain.primary === id) {
+      const ttl = !partial && releaseKey(id, at) ? 86400000 : e.cacheTtlSec * 1000;
+      for (const name of [
+        id + releaseKey(id, at),
+        capabilityCacheId(e.capability, chain.endpoints, id, at),
+      ])
+        this.cache.set(endpointCacheKey(name, values), result, ttl);
+    }
+    return {
+      rows,
+      truncated: partial,
+    };
+  }
   /** Capability/vendor labels for a result; both are omitted when unannotated. */
   private labels(definition: EndpointDefinition): { capability?: string; vendor?: string } {
     const capability = definition.capability ?? this.capabilityOf(definition.id);
@@ -427,4 +471,8 @@ function runNotice(
 /** Convenience factory mirroring the other `create*` helpers in the repo. */
 export function createDatasourceClient(options: DatasourceClientOptions = {}): DatasourceClient {
   return new DatasourceClient(options);
+}
+
+function capabilityCacheId(capability: string, chain: readonly string[], id: string, now: number) {
+  return `capability:${capability}:${chain.join(",")}${releaseKey(id, now)}`;
 }

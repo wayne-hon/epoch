@@ -46,8 +46,8 @@ import type { TtlCache } from "../lib/cache";
 /** Group label for equities without a classification (index/ETF rows are not tiles). */
 export const OTHER_INDUSTRY = "其他";
 
-/** 60s result cache (the route echoes it as `Cache-Control: public, max-age=60`). */
-export const MARKET_MAP_CACHE_MS = 60_000;
+/** Shared vendor snapshot; the browser must not add another cache period. */
+export const MARKET_MAP_CACHE_MS = 30_000;
 
 /**
  * Cache key per (universe, weight, limit): the map has three inputs and each

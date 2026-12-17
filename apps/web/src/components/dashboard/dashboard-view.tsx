@@ -3,7 +3,6 @@
 import { cn, Skeleton } from "@epoch/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { latestTradingDay } from "@/components/cockpit/pool-model";
 import {
   formatQuoteClock,
   freshestQuoteTime,
@@ -20,6 +19,7 @@ import { useI18n } from "@/lib/i18n";
 import { isBatchComplete, useLivePolling } from "@/lib/live";
 import {
   indexQuotesQuery,
+  MARKET_MAP_DEFAULT_LIMIT,
   marketBoardsQuery,
   marketMapQuery,
   marketPoolsQuery,
@@ -27,8 +27,8 @@ import {
   marketTreemapQuery,
   overviewQuery,
 } from "@/lib/queries";
-import { AssetCoverageStrip } from "./asset-coverage-strip";
-import { frameHeight, headerHeightFor } from "./desk-layout";
+import { usePageHeight } from "../layout/use-page-height";
+import { DESK_MIN_WIDTH } from "./desk-layout";
 import {
   type DeskSource,
   type DeskTreemap,
@@ -36,7 +36,8 @@ import {
   resolveBreadth,
   resolveTreemap,
 } from "./desk-model";
-import { DeskToolbar } from "./desk-toolbar";
+import { activeDeskQueries, marketData } from "./desk-queries";
+import { type DeskControls, DeskToolbar, type DeskView } from "./desk-toolbar";
 import { SourceBadge } from "./freshness";
 import { IndexPanel, type IndexTile, type PulseRow } from "./index-panel";
 import { IndustryRankPanel } from "./industry-rank";
@@ -52,6 +53,7 @@ import {
   mapTreemapModel,
 } from "./market-map-model";
 import { DeskPanel } from "./panel";
+import { latestTradingDay } from "./pool-model";
 import { PoolPanel, type PoolSource, type PoolStats } from "./pool-panel";
 import { Treemap } from "./treemap";
 
@@ -61,9 +63,6 @@ const DESK_INDEX_SYMBOLS = [...INDEX_SYMBOLS, CSI300_SYMBOL] as const;
 
 /** Cadence of the whole-market map while the A-share session is live (5 s). */
 const MAP_INTERVAL_MS = 5_000;
-/** The desk's map is the market-cap top-N; the amount heatmap lives on /markets. */
-const HOME_MAP_LIMIT = 300;
-/** The pools carry a 60 s server cache; the desk reads them at 30 s like the cockpit. */
 const SPARKLINE_POINTS = 40;
 
 /**
@@ -85,8 +84,33 @@ const SPARKLINE_POINTS = 40;
  * instead of borrowing the clock.
  */
 export function DashboardView() {
-  const { t, formatDate } = useI18n();
   const [market, setMarket] = useState("cn");
+  const [view, setView] = useState<DeskView>("marketCap");
+  const frame = usePageHeight(DESK_MIN_WIDTH);
+  const controls: DeskControls = {
+    market,
+    view,
+    onViewChange: setView,
+    onMarketChange(next) {
+      setMarket(next);
+      if (next !== "cn" && view === "amount") setView("marketCap");
+    },
+  };
+  return (
+    <div
+      className="motion-enter flex w-full min-w-0 flex-col gap-1.5 p-1.5"
+      style={frame === null ? undefined : { height: frame }}
+      data-desk-frame={frame ?? undefined}
+      data-desk-ready="true"
+    >
+      <MarketBoard controls={controls} frame={frame} />
+    </div>
+  );
+}
+
+function MarketBoard({ controls, frame }: { controls: DeskControls; frame: number | null }) {
+  const { market, view: weight } = controls;
+  const { t, formatDate } = useI18n();
   /* Universe of the heatmap: the whole market (market-cap top N) or the CSI 300
      approximation. Both come from the same `/market/map` route, so the toggle is
      a query parameter, not a second data path. */
@@ -103,43 +127,19 @@ export function DashboardView() {
      and the server render must stay deterministic. */
   const [poolDate, setPoolDate] = useState<string | null>(null);
   useEffect(() => {
-    setPoolDate(latestTradingDay());
+    const update = () => setPoolDate(latestTradingDay());
+    update();
+    const timer = window.setInterval(update, 60000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
   }, []);
 
   /* ---------------------------------------------------------------------- */
   /* The one-screen frame: viewport − measured header                        */
   /* ---------------------------------------------------------------------- */
-
-  /* The data blocks resolve after the first paint (the overview read gates the
-     whole desk), so the frame fades in instead of snapping from skeleton to
-     content. `data-ready` is the observable hook the e2e suite can assert on. */
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    setReady(true);
-  }, []);
-
-  const [frame, setFrame] = useState<number | null>(null);
-  useEffect(() => {
-    const header = document.querySelector("header");
-    const update = () => {
-      const known = headerHeightFor(window.innerWidth);
-      if (known === null) {
-        setFrame(null);
-        return;
-      }
-      const measured = header?.getBoundingClientRect().height ?? 0;
-      setFrame(frameHeight(window.innerHeight, measured > 0 ? measured : known));
-    };
-    update();
-    const observer =
-      header && typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    if (header) observer?.observe(header);
-    window.addEventListener("resize", update);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, []);
 
   /* ---------------------------------------------------------------------- */
   /* Realtime index feed: four indices, overview rows as labelled fallback   */
@@ -151,9 +151,11 @@ export function DashboardView() {
       refetchInterval: realtimeSupported && indexPolling.polling ? INDEX_QUOTE_INTERVAL_MS : false,
     }),
   );
+  const indexQuotesData = marketData(realtimeSupported, indexQuotes.data);
   const indexComplete =
-    indexQuotes.data?.status === "ok" && isBatchComplete(indexQuotes.data, DESK_INDEX_SYMBOLS);
-  const indexFallback = !realtimeSupported || (indexQuotes.data !== undefined && !indexComplete);
+    indexQuotesData?.status === "ok" && isBatchComplete(indexQuotesData, DESK_INDEX_SYMBOLS);
+  const indexFallback =
+    !realtimeSupported || indexQuotes.isError || (indexQuotesData !== undefined && !indexComplete);
 
   const overview = useQuery(
     overviewQuery(market, {
@@ -161,7 +163,7 @@ export function DashboardView() {
       refetchInterval: livePolling.polling && indexFallback ? livePolling.refetchInterval : false,
     }),
   );
-  const { data, isPending, isError, error, refetch, isFetching } = overview;
+  const { data, isPending, isError, error, refetch } = overview;
 
   /* ---------------------------------------------------------------------- */
   /* Sentiment pools + derived board snapshot (A-share only)                 */
@@ -172,18 +174,22 @@ export function DashboardView() {
     refetchInterval: poolPolling.refetchInterval,
   };
   const limitUpQuery = useQuery(marketPoolsQuery("limit_up", poolDate, poolOptions));
+  const limitUpQueryData = marketData(realtimeSupported, limitUpQuery.data);
   const strongQuery = useQuery(marketPoolsQuery("strong", poolDate, poolOptions));
+  const strongQueryData = marketData(realtimeSupported, strongQuery.data);
   const brokenQuery = useQuery(marketPoolsQuery("broken", poolDate, poolOptions));
+  const brokenQueryData = marketData(realtimeSupported, brokenQuery.data);
   const limitDownQuery = useQuery(marketPoolsQuery("limit_down", poolDate, poolOptions));
+  const limitDownQueryData = marketData(realtimeSupported, limitDownQuery.data);
 
   const pools = useMemo(
     () => ({
-      limit_up: limitUpQuery.data,
-      strong: strongQuery.data,
-      broken: brokenQuery.data,
-      limit_down: limitDownQuery.data,
+      limit_up: limitUpQueryData,
+      strong: strongQueryData,
+      broken: brokenQueryData,
+      limit_down: limitDownQueryData,
     }),
-    [limitUpQuery.data, strongQuery.data, brokenQuery.data, limitDownQuery.data],
+    [limitUpQueryData, strongQueryData, brokenQueryData, limitDownQueryData],
   );
 
   const boardsQuery = useQuery(
@@ -192,6 +198,7 @@ export function DashboardView() {
       refetchInterval: boardPolling.refetchInterval,
     }),
   );
+  const boardsQueryData = marketData(realtimeSupported, boardsQuery.data);
 
   /* ---------------------------------------------------------------------- */
   /* Desk routes: whole-market map (5 s live), treemap/sparkline fallbacks   */
@@ -206,13 +213,10 @@ export function DashboardView() {
       enabled: realtimeSupported && livePolling.visible,
       refetchInterval: livePolling.polling ? MAP_INTERVAL_MS : false,
       staleTime: MAP_INTERVAL_MS,
-      // The home heatmap is market-cap weighted only; turnover weighting is the
-      // /markets tab's job.
-      weight: "marketCap",
-      limit: HOME_MAP_LIMIT,
+      weight,
     }),
   );
-  const map = mapQuery.data?.status === "ok" ? mapQuery.data.data : null;
+  const map = realtimeSupported && mapQuery.data?.status === "ok" ? mapQuery.data.data : null;
 
   const treemapQuery = useQuery(
     marketTreemapQuery("pools", 60, {
@@ -221,6 +225,7 @@ export function DashboardView() {
       staleTime: 15_000,
     }),
   );
+  const treemapQueryData = marketData(realtimeSupported, treemapQuery.data);
 
   /* The pools universe answers `unavailable` while the vendor pool is blocked,
      even though the route itself is healthy. The watchlist universe is the next
@@ -231,11 +236,12 @@ export function DashboardView() {
         map === null &&
         realtimeSupported &&
         livePolling.visible &&
-        treemapQuery.data?.status === "unavailable",
+        treemapQueryData?.status === "unavailable",
       refetchInterval: livePolling.polling ? livePolling.refetchInterval : false,
       staleTime: 15_000,
     }),
   );
+  const watchlistTreemapQueryData = marketData(realtimeSupported, watchlistTreemapQuery.data);
 
   const sparklineQuery = useQuery(
     marketSparklineQuery(DESK_INDEX_SYMBOLS, SPARKLINE_POINTS, {
@@ -244,6 +250,7 @@ export function DashboardView() {
       staleTime: 15_000,
     }),
   );
+  const sparklineQueryData = marketData(realtimeSupported, sparklineQuery.data);
 
   /* ---------------------------------------------------------------------- */
   /* Derived view models                                                    */
@@ -254,10 +261,10 @@ export function DashboardView() {
     () =>
       mergeIndexQuotes(
         data?.indices ?? [],
-        indexQuotes.data?.status === "ok" ? indexQuotes.data.data.quotes : [],
+        indexQuotesData?.status === "ok" ? indexQuotesData.data.quotes : [],
         overviewLive,
       ),
-    [data, indexQuotes.data, overviewLive],
+    [data, indexQuotesData, overviewLive],
   );
   const stripBadge = indexStripBadge(indexRows, { session: indexPolling.session });
   const stripTime = freshestQuoteTime(indexRows) ?? data?.asOf ?? null;
@@ -278,7 +285,7 @@ export function DashboardView() {
         time: row.time,
       }).tone,
     }));
-    const quotes = indexQuotes.data?.status === "ok" ? indexQuotes.data.data.quotes : [];
+    const quotes = indexQuotesData?.status === "ok" ? indexQuotesData.data.quotes : [];
     const csi300 = quotes.find((quote) => quote.symbol === CSI300_SYMBOL);
     if (csi300) {
       const previous = csi300.prevClose && csi300.prevClose > 0 ? csi300.prevClose : null;
@@ -298,10 +305,10 @@ export function DashboardView() {
       });
     }
     return tiles.slice(0, 4);
-  }, [indexRows, indexQuotes.data, indexPolling.session, t]);
+  }, [indexRows, indexQuotesData, indexPolling.session, t]);
 
   const pulse = useMemo<PulseRow[]>(() => {
-    const series = sparklineQuery.data?.status === "ok" ? sparklineQuery.data.data.series : [];
+    const series = sparklineQueryData?.status === "ok" ? sparklineQueryData.data.series : [];
     const tileBySymbol = new Map(indexTiles.map((tile) => [tile.symbol, tile]));
     const points = new Map<string, number[]>();
     for (const instrument of data?.indices ?? [])
@@ -321,47 +328,47 @@ export function DashboardView() {
       });
     }
     return rows;
-  }, [data, sparklineQuery.data, indexTiles]);
+  }, [data, sparklineQueryData, indexTiles]);
 
   const breadth = useMemo(
-    () => resolveBreadth({ pools, boards: boardsQuery.data, breadth: data?.breadth }),
-    [pools, boardsQuery.data, data],
+    () => resolveBreadth({ pools, boards: boardsQueryData, breadth: data?.breadth }),
+    [pools, boardsQueryData, data],
   );
   const overviewAsOf = data?.asOf ?? null;
   const pulseSource = useMemo<DeskSource>(() => {
-    if (sparklineQuery.data?.status === "ok") return "api";
+    if (sparklineQueryData?.status === "ok") return "api";
     if ((data?.indices ?? []).some((instrument) => instrument.sparkline.length >= 2)) {
       return "overview";
     }
     return "none";
-  }, [sparklineQuery.data, data]);
+  }, [sparklineQueryData, data]);
   const pulseAsOf =
-    sparklineQuery.data?.status === "ok"
-      ? (sparklineQuery.data.data.asOf ?? overviewAsOf)
+    sparklineQueryData?.status === "ok"
+      ? (sparklineQueryData.data.asOf ?? overviewAsOf)
       : overviewAsOf;
   const breadthAsOf = useMemo(() => {
     if (breadth.source === "pools") {
       for (const response of [
-        limitUpQuery.data,
-        strongQuery.data,
-        brokenQuery.data,
-        limitDownQuery.data,
+        limitUpQueryData,
+        strongQueryData,
+        brokenQueryData,
+        limitDownQueryData,
       ]) {
         if (response?.status === "ok" && response.data.date) return response.data.date;
       }
       return null;
     }
     if (breadth.source === "boards") {
-      return boardsQuery.data?.status === "ok" ? boardsQuery.data.data.tradingDate : null;
+      return boardsQueryData?.status === "ok" ? boardsQueryData.data.tradingDate : null;
     }
     return data?.asOf ?? null;
   }, [
     breadth.source,
-    limitUpQuery.data,
-    strongQuery.data,
-    brokenQuery.data,
-    limitDownQuery.data,
-    boardsQuery.data,
+    limitUpQueryData,
+    strongQueryData,
+    brokenQueryData,
+    limitDownQueryData,
+    boardsQueryData,
     data,
   ]);
 
@@ -370,10 +377,7 @@ export function DashboardView() {
      painted with the market-cap weights the route publishes; when the payload
      has no caps the model falls back to float cap → turnover → equal squares and
      the toolbar names the basis it actually used. */
-  const mapModel = useMemo(
-    () => (map ? mapTreemapModel(map, { weight: "marketCap" }) : null),
-    [map],
-  );
+  const mapModel = useMemo(() => (map ? mapTreemapModel(map, { weight }) : null), [map, weight]);
 
   const treemap = useMemo<DeskTreemap>(() => {
     if (mapModel && mapModel.groups.length > 0) {
@@ -384,12 +388,12 @@ export function DashboardView() {
         cached: map?.source !== "live",
       };
     }
-    return resolveTreemap([treemapQuery.data, watchlistTreemapQuery.data], {
+    return resolveTreemap([treemapQueryData, watchlistTreemapQueryData], {
       pools,
-      boards: boardsQuery.data,
+      boards: boardsQueryData,
       overview: data,
     });
-  }, [map, mapModel, treemapQuery.data, watchlistTreemapQuery.data, pools, boardsQuery.data, data]);
+  }, [map, mapModel, treemapQueryData, watchlistTreemapQueryData, pools, boardsQueryData, data]);
 
   const mapReady = treemap.source === "api" && map !== null;
   const mapNodeCount = useMemo(
@@ -426,10 +430,10 @@ export function DashboardView() {
     return industryRowsFromGroups(treemap.groups);
   }, [map, treemap.groups]);
 
-  const biyingRows = limitUpQuery.data?.status === "ok" ? limitUpQuery.data.data.rows : [];
+  const biyingRows = limitUpQueryData?.status === "ok" ? limitUpQueryData.data.rows : [];
   const derivedRows =
-    boardsQuery.data?.status === "ok"
-      ? boardsQuery.data.data.limitUp.map((row) => ({
+    boardsQueryData?.status === "ok"
+      ? boardsQueryData.data.limitUp.map((row) => ({
           symbol: row.symbol,
           name: row.name,
           price: row.price,
@@ -440,34 +444,34 @@ export function DashboardView() {
   const poolRows = biyingRows.length > 0 ? biyingRows : derivedRows;
   const poolSource: PoolSource = biyingRows.length > 0 ? "biying" : "derived";
   const poolSnapshotDate =
-    biyingRows.length > 0 && limitUpQuery.data?.status === "ok"
-      ? limitUpQuery.data.data.date
-      : boardsQuery.data?.status === "ok"
-        ? boardsQuery.data.data.tradingDate
+    biyingRows.length > 0 && limitUpQueryData?.status === "ok"
+      ? limitUpQueryData.data.date
+      : boardsQueryData?.status === "ok"
+        ? boardsQueryData.data.tradingDate
         : null;
-  const strongCount = strongQuery.data?.status === "ok" ? strongQuery.data.data.rows.length : null;
-  const brokenCount = brokenQuery.data?.status === "ok" ? brokenQuery.data.data.rows.length : null;
+  const strongCount = strongQueryData?.status === "ok" ? strongQueryData.data.rows.length : null;
+  const brokenCount = brokenQueryData?.status === "ok" ? brokenQueryData.data.rows.length : null;
   const poolStats: PoolStats = {
     limitUp: poolRows.length > 0 ? poolRows.length : null,
     broken: brokenCount,
     strong: strongCount,
   };
 
-  const refreshAll = () => {
-    void refetch();
-    void indexQuotes.refetch();
-    void mapQuery.refetch();
-    void treemapQuery.refetch();
-    void watchlistTreemapQuery.refetch();
-    void sparklineQuery.refetch();
-  };
-
-  const deskFetching =
-    isFetching ||
-    indexQuotes.isFetching ||
-    mapQuery.isFetching ||
-    treemapQuery.isFetching ||
-    sparklineQuery.isFetching;
+  const desk = activeDeskQueries([
+    overview,
+    indexQuotes,
+    mapQuery,
+    treemapQuery,
+    watchlistTreemapQuery,
+    sparklineQuery,
+    boardsQuery,
+    limitUpQuery,
+    strongQuery,
+    brokenQuery,
+    limitDownQuery,
+  ]);
+  const refreshAll = desk.refresh;
+  const deskFetching = desk.fetching;
 
   if (isPending) return <DashboardSkeleton frame={frame} />;
 
@@ -480,19 +484,9 @@ export function DashboardView() {
   }
 
   return (
-    <div
-      className={cn(
-        "flex w-full min-w-0 flex-col gap-1.5 p-1.5 transition-opacity duration-300 ease-out",
-        ready ? "opacity-100" : "opacity-0",
-      )}
-      style={frame === null ? undefined : { height: frame }}
-      data-desk-frame={frame === null ? undefined : frame}
-      data-desk-ready={ready}
-    >
+    <>
       <DeskToolbar
-        title={data.market === "cn" ? t("home.title") : t("home.titleGeneric")}
-        market={market}
-        onMarketChange={setMarket}
+        controls={controls}
         badge={
           stripBadge ? (
             <QuoteStatusBadge badge={stripBadge} time={stripTime} />
@@ -506,9 +500,10 @@ export function DashboardView() {
         onRefresh={refreshAll}
       />
 
-      <AssetCoverageStrip />
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 lg:grid lg:grid-cols-[270px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] min-[1440px]:grid-cols-[300px_minmax(0,1fr)_380px]">
+      <div
+        data-market-grid
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 lg:grid lg:grid-cols-[270px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] min-[1440px]:grid-cols-[300px_minmax(0,1fr)_380px]"
+      >
         <aside className="contents lg:order-1 lg:flex lg:min-h-0 lg:min-w-0 lg:flex-col lg:gap-1.5">
           <IndexPanel
             tiles={indexTiles}
@@ -552,20 +547,22 @@ export function DashboardView() {
             className="min-h-0 flex-1"
             bodyClassName="flex min-h-0 flex-1 flex-col"
           >
-            <MapToolbar
-              universe={mapUniverse}
-              onUniverseChange={setMapUniverse}
-              limit={HOME_MAP_LIMIT}
-              asOf={treemap.asOf}
-              groups={treemap.groups.length}
-              nodes={mapNodeCount}
-              basis={mapReady ? (mapModel?.basis ?? null) : null}
-              mapReady={mapReady}
-              pollSeconds={MAP_INTERVAL_MS / 1_000}
-              polling={realtimeSupported && livePolling.polling}
-              refreshing={mapQuery.isFetching || treemapQuery.isFetching}
-              onRefresh={refreshAll}
-            />
+            {realtimeSupported ? (
+              <MapToolbar
+                universe={mapUniverse}
+                onUniverseChange={setMapUniverse}
+                limit={MARKET_MAP_DEFAULT_LIMIT}
+                asOf={treemap.asOf}
+                groups={treemap.groups.length}
+                nodes={mapNodeCount}
+                fallbackBasis={mapReady && mapModel?.degraded ? mapModel.basis : null}
+                mapReady={mapReady}
+                pollSeconds={MAP_INTERVAL_MS / 1_000}
+                polling={realtimeSupported && livePolling.polling}
+                refreshing={deskFetching}
+                onRefresh={refreshAll}
+              />
+            ) : null}
             <Treemap
               groups={treemap.groups}
               emptyLabel={t("home.desk.heatmapEmpty")}
@@ -574,13 +571,20 @@ export function DashboardView() {
           </DeskPanel>
         </section>
 
-        <aside className="contents lg:order-3 lg:grid lg:min-h-0 lg:min-w-0 lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-1.5">
-          <PoolPanel
-            rows={poolRows}
-            source={poolSource}
-            date={poolSnapshotDate}
-            stats={poolStats}
-          />
+        <aside
+          className={cn(
+            "contents lg:order-3 lg:grid lg:min-h-0 lg:min-w-0 lg:gap-1.5",
+            realtimeSupported && "lg:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]",
+          )}
+        >
+          {realtimeSupported ? (
+            <PoolPanel
+              rows={poolRows}
+              source={poolSource}
+              date={poolSnapshotDate}
+              stats={poolStats}
+            />
+          ) : null}
           {/* Removing the home watchlist module hands its bottom row to this
               ranking: both right-column segments now split the full height. */}
           <IndustryRankPanel
@@ -591,7 +595,7 @@ export function DashboardView() {
           />
         </aside>
       </div>
-    </div>
+    </>
   );
 }
 

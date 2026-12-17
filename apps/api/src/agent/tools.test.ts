@@ -1,4 +1,5 @@
 import type { AgentTool, ToolContext } from "@epoch/agent";
+import { reportSchema } from "@epoch/agent/report";
 import { createSyntheticProvider } from "@epoch/core";
 import {
   countTrials,
@@ -109,6 +110,32 @@ afterAll(async () => {
 });
 
 describe("agent tool surface", () => {
+  it.each([
+    "get_market_overview",
+    "search_instruments",
+    "get_instrument",
+    "get_candles",
+    "get_indicators",
+    "get_watchlist",
+    "screen_market",
+    "discover_market",
+    "scan_opening_auction",
+    "find_theme_leaders",
+  ])("executes %s on isolated data", async (name) => {
+    const t = tool(name);
+    const args = t.parameters.parse({ symbol: SYMBOL, query: "600519", date: "2026-12-05" });
+    const out = await t.execute(args, context("smoke"));
+    expect(out.isError).not.toBe(true);
+    expect(out.content.length).toBeGreaterThan(0);
+    if (["get_candles", "get_indicators", "screen_market", "discover_market"].includes(name))
+      expect(
+        reportSchema.parse((out.details as { report: unknown }).report).blocks.length,
+      ).toBeGreaterThan(0);
+    if (name === "get_candles")
+      expect(
+        (out.details as { report: { blocks: { kind: string }[] } }).report.blocks[0]?.kind,
+      ).toBe("candles");
+  });
   it("exposes no hypothesis, experiment, trial or registry writer", () => {
     const names = createEpochTools({ db: handle.db, cache: new TtlCache() }).map((t) => t.name);
     expect(names.sort()).toEqual(
@@ -121,6 +148,18 @@ describe("agent tool surface", () => {
         "run_backtest",
         "run_validation",
         "search_instruments",
+        "screen_market",
+        "discover_market",
+        "scan_opening_auction",
+        "find_theme_leaders",
+        "review_limit_ladder",
+        "inspect_active_flow",
+        "compare_attention_cohort",
+        "compare_intraday_event",
+        "review_participation",
+        "replay_opening_pressure",
+        "backtest_relay",
+        "review_market_regime",
       ].sort(),
     );
     // A creation/mutation tool would have to be named after these verbs; the
@@ -129,6 +168,22 @@ describe("agent tool surface", () => {
     expect(
       names.filter((name) => /^(create|update|delete|append|register|transition)/.test(name)),
     ).toEqual([]);
+  });
+
+  it("loads the latest 21 stored daily bars through the discovery tool", async () => {
+    const discovery = tool("discover_market");
+    const args = discovery.parameters.parse({ market: "cn" });
+    const output = await discovery.execute(args, context("discover"));
+    const data = JSON.parse(output.content);
+    expect(data).toMatchObject({
+      total: 1,
+      eligible: 1,
+      matched: 1,
+      baseline: null,
+      rows: [{ symbol: SYMBOL, relative: null }],
+    });
+    expect(data.from < data.to).toBe(true);
+    expect(data.rows[0].volumeRatio).toBeGreaterThan(0);
   });
 
   it("read-only tools write no research or audit rows", async () => {

@@ -6,8 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Bot,
-  CalendarDays,
-  CandlestickChart,
   FlaskConical,
   type LucideIcon,
   PanelRightOpen,
@@ -39,8 +37,6 @@ import { WorkbenchToolbar } from "./toolbar";
 const RAIL_ITEMS: ReadonlyArray<{ href: string; icon: LucideIcon; key: TranslationKey }> = [
   { href: "/workbench", icon: Radar, key: "workbench.rail.signals" },
   { href: "/", icon: Activity, key: "workbench.rail.overview" },
-  { href: "/markets", icon: CandlestickChart, key: "workbench.rail.markets" },
-  { href: "/daily", icon: CalendarDays, key: "nav.daily" },
   { href: "/research", icon: FlaskConical, key: "workbench.rail.research" },
   { href: "/validation", icon: ShieldCheck, key: "workbench.rail.validation" },
   { href: "/agent", icon: Bot, key: "workbench.rail.agent" },

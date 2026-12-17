@@ -55,7 +55,7 @@ export const symbolPage = {
   "sym.draw.persisted": "Saved locally per symbol",
   "sym.tab.compare": "Compare",
   "sym.compare.title": "Overlay compare",
-  "sym.compare.hint": "Normalised cumulative % change, up to 4 symbols; the right axis is percent.",
+  "sym.compare.hint": "Select periods independently or overlay cumulative returns.",
   "sym.compare.add": "Add",
   "sym.compare.placeholder": "Symbol, e.g. 000001.SZ",
   "sym.compare.inputLabel": "Comparison symbol",

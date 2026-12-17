@@ -1,100 +1,103 @@
-# Epoch 閺傚洦銆?
+# Epoch 知识库
 
-鏉╂瑩鍣烽弰?Epoch 閻ㄥ嫬鏁稉鈧弬鍥ㄣ€傞崗銉ュ經閵嗗倹鏋冨锝嗗瘻**閻劑鈧?*閸掑棗娲撶仦鍌︾礉楠炶泛褰堥張鍝勬珤濡偓閺屻儳瀹抽弶鐕傜礄`pnpm docs:check`閿涘鈧?
+新同事先按[上手指南](../README.md#新同事上手)跑通演示会话，再沿[架构地图](architecture.md#沿一次请求读代码)定位实现，按[接手 Agent 开发](conventions.md#接手-agent-开发)选回归用例。这里描述仓库当前的实现；变更过程查 Git，待办放在 Issue 或 PR。
 
-```
-docs/
-  README.md          閳?娴ｇ姴婀潻娆撳櫡閿涙氨鍌ㄥ?+ 閺傚洦銆傜憴鍕灟
-  architecture.md    閳?閻滄媽顢戦幀缁樼仸閺嬪嫸绱欓崬顖欑閺夊啫鈻夐敍?  history.md         閳?閺冨爼妫跨痪澶哥瑢閸忔娊鏁崘宕囩摜閿涘牆鏁稉鈧崗浣筋啅閻ㄥ嫧鈧粏顔囪ぐ鏇椻偓婵撶礆
-  conventions.md / roadmap.md / delivery-plan.md
-  design/       12 缁? 闂€鎸庢埂鐠佹崘顓搁敍姘礋娴犫偓娑?  subsystems/   20 缁? 鐎涙劗閮寸紒鐔活嚛閺勫函绱伴悳鏉挎躬閹簼绠炲銉ょ稊閵嗕礁顨栫痪锔衡偓浣界珶閻?  operations/    5 缁? 鏉╂劗娣憴鍕瘱閿涙俺顩﹂幍褑顢戦惃鍕潐閸?  data/          2 娑? 閺堝搫娅掗崣顖濐嚢娴溠呭⒖閿涘牊甯伴柦鍫熷Г閸涘鈧礁鐔€閸?JSON閿?  assets/screenshots/ 閻ｅ矂娼伴幋顏勬禈
-```
+## 两个知识库，一个入口
 
-## 韫囶偊鈧喎顕遍懜?
+网页入口：系统 → 知识库（`/knowledge`）。[工程库与业务库的维护和授权](subsystems/knowledge.md) 说明哪些内容公开、谁可以修改以及 Agent 能检索什么。[目录配置](../config/knowledge.json) 由 API 与索引共用。`business/` 只放可公开的研究方法，不放个人笔记、内部实现细节或工作区文件。
 
-| 閹存垶鍏傞垾?                                | 閻绻栭柌?                                                                                                                 |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 娴滃棜袙閺佺繝缍嬮弸鑸电€?                   | [architecture.md](./architecture.md)                                                                                        |
-| 閻鐓囨稉顏勭摍缁崵绮?                     | [subsystems/](./subsystems)                                                                                                 |
-| 閹恒儲鏆熼幑顔界爱 / 閹广垹宸堕崯?           | [design/interface-layer.md](./design/interface-layer.md)閵嗕箷design/vendor-abstraction.md](./design/vendor-abstraction.md) |
-| 閺屻儲鏆熼幑顔界爱濞撳懎宕?                  | [design/data-sources.md](./design/data-sources.md)閵嗕箷design/data-sources-catalog.md](./design/data-sources-catalog.md)   |
-| 閸嬫岸鍣洪崠?/ 閻炲棜袙妤犲矁鐦夋稉搴ㄦ闂?  | [design/quant-os.md](./design/quant-os.md)閵嗕箷subsystems/gates.md](./subsystems/gates.md)                                 |
-| 閺屻儴绻嶇紒纾嬵潐閸?                        | [operations/](./operations)                                                                                                 |
-| 閺屻儲鐓囨稉顏勫枀鐎规矮璐熸禒鈧稊鍫ｇ箹閺? | [history.md](./history.md)                                                                                                  |
+## 按问题查找
 
-## 閸愭瑦鏋冨锝囨畱鐟欏嫬鍨敍鍫⑩€栭幀褝绱?
+| 我要做什么               | 从哪里开始                                                                             | 需要确认什么                                   |
+| ------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| 理解一条研究请求如何执行 | [架构地图](architecture.md) → [Agent 运行时](subsystems/agent-harness.md)              | 谁选择工具、谁保存文件、断线如何恢复           |
+| 增加工具或报告区块       | [工具与报告](subsystems/agent-harness.md#新增工具与报告) → [开发规范](conventions.md)  | 默认授权、数据来源、空结果、故障路径           |
+| 排查模型选择或成本       | [路由与用量](subsystems/model-routing.md) → [团队角色](subsystems/team-roles.md)       | 会话模型、自动路由和用量归因是三个不同的问题   |
+| 解释两处报价为何不同     | [市场首页](subsystems/market-board.md) → [数据降级](subsystems/interface-fallback.md)  | 市场、时间截面、复权、单位与回退来源           |
+| 判断回测能否复现         | [时点快照](subsystems/pit-snapshot.md) → [复现登记](subsystems/reproducibility.md)     | 当时可知的数据、输入参数、代码版本与证据缺口   |
+| 数据源报错或不再更新     | [探针排障](operations/probe-operations.md) → [主机治理](operations/host-politeness.md) | 先辨别访问限制、预算和上游故障，再决定是否重试 |
+| 调整数据表或发布         | [SQLite](design/database.md) → [发布检查](release-checklist.md)                        | 备份、迁移、级联关系和恢复验证                 |
 
-### 1. 閸忓牆缍婄猾浼欑礉閸愬秴濮╃粭?
+## 怎样保持准确
 
-| 閸愬懎顔?                                                                         | 閺€鎯ф憿                                           |
-| --------------------------------------------------------------------------------- | -------------------------------------------------- |
-| 娑撹桨绮堟稊鍫ｇ箹閺嶇柉顔曠拋掳鈧浇娉曢悧鍫熸拱閺堝鏅?                         | `design/`                                          |
-| 瑜版挸澧犵悰灞艰礋閵嗕竸PI 婵傛垹瀹抽妴浣搞亼鐠愩儴顕㈡稊澶堚偓浣稿嚒閻儳宸遍崣? | `subsystems/`                                      |
-| 娴兼俺顫﹂弮銉ョ埗閹笛嗩攽/閹烘帗鐓￠惃鍕潐閸?                                   | `operations/`                                      |
-| 閺冨爼妫跨痪瑁も偓浣稿彠闁款喖鍠呯粵鏍モ偓浣稿嚒鎼寸喎绱旈崑姘《                 | `history.md`閿?*閸欘亝婀佹潻娆庣娑擃亝鏋冩禒?*閿? |
-| 閺堝搫娅掗崣顖濐嚢娴溠呭⒖閿涘湞SON 閹躲儱鎲￠妴浣哥唨閸戝棙鏆熼幑顕嗙礆           | `data/`                                            |
+1. 在仓库根运行 `pnpm docs:impact` 查看暂存、未暂存和未跟踪的改动。开发前可直接传路径，例如 `node scripts/check-docs.mjs --impact apps/api/src/agent/service.ts`。
+2. 行为、边界或排障方法改变时，更新对应正文和测试。纯重构无需改写结论；入口移位时更新页首的「依据」链接。一项规则只在一个地方解释，其他页面链接过去。
+3. 找不到归属时先扩展相邻主题。确需独立页面时，在相应目录新建 Markdown，第一行写唯一的一级标题，下一段写 `> 依据：`，后接指向实现或测试的相对链接。写清适用场景、约束、失败行为与验证方法。
+4. 运行 `pnpm docs:sync` 更新下方目录，再运行 `pnpm docs:check`。目录只从标题和文件位置生成；工具不会凭代码改动猜测业务含义，也不会自动刷新核对日期。
 
-### 1.1 `design/` 閸欘亜鍟撻妴宀€骞囬崷銊︽Ц娴犫偓娑斿牄鈧?
+`docs/data/` 放运行时生成的本地报告，不纳入 Git。正文应链接生成脚本或操作说明，不直接链接本机报告。截图只保留有正文引用的示例。
 
-鐠佹崘顓搁弬鍥ㄣ€傞弰?*鐟欏嫯瀵?*閿涘奔绗夐弰顖氱磻閸欐垶妫╃拋甯窗
+PR 的 CI 会基于与目标分支的共同祖先列出关联主题和未映射文件。提示只按页首登记的文件或目录匹配，不分析依赖图。目录失步、依据失效、相同标题或重复正文会使检查失败；是否需要更新结论由维护者判断。
 
-- 閸愭瑧绮ㄧ拋鎭掆偓浣割殩缁撅负鈧椒绗夐崣姗€鍣洪妴浣界珶閻ｅ矉绱辨稉宥呭晸閵嗗本鍨滄禒顑夸簰閸撳秶鏁?X閿涘苯鎮楅弶銉︽暭閹?Y閵嗗秲鈧?- 娑撳秴鍟撻崘宕囩摜閺冦儲婀￠妴浣哄Ц閹緤绱欏鎻掔暰/闁偓閸︾尨绱氶妴渚€鍣风粙瀣暥缂傛牕褰块敍鍦?閿涘鈧礁鐤勫ù瀣）閺堢喆鈧浇绻樻惔锔肩礄鐏忔碍婀鈧慨瀣剁礆閵?- 閺傝顢嶇€佃鐦崣顏勬躬韫囧懘銆忕憴锝夊櫞閵嗗奔璐熸禒鈧稊鍫滅瑝閼充粙鈧褰熸稉鈧弶陇鐭鹃妴宥嗘閸戣櫣骞囬敍宀€鏁ら悳鏉挎躬閺冨爼妾叉潻浼存閸掕绱濇稉宥呬粵閺冨爼妫块崣娆庣皑閵?- 閸樺棗褰堕崘宕囩摜娑撳骸褰夐弴鏉戝斧閸ョ姵鏂?[history.md](./history.md)閵嗕繖docs:check` 娴兼碍澹傞幓?`design/` 娑擃厾娈戦崢鍡楀蕉閺嶅洩顔囬獮鑸靛Г闁挎瑣鈧?
-### 2. 姒涙顓婚弴瀛樻煀閿涘奔绗夐弬鏉跨紦
+<!-- knowledge:start -->
 
-- 閺傛壆澹掗幀?閳?閸忓牊澹樼€电懓绨?`subsystems/*.md` 閺囧瓨鏌婇敍?*閹靛彞绗夐崚鏉款嚠鎼存梹鏋冩禒鑸靛閺傛澘缂?*閿涘奔绗栨稉鈧稉顏嗗閹冨涧閼宠姤婀佹稉鈧弧鍥モ偓?- 缁備焦顒涙稉鍝勫礋濞嗏€叉崲閸斅扳偓浣稿礋鏉烆喖绱戦崣鎴炴煀瀵ょ儤鏋冨锝冣偓鍌濈箖缁嬪鍟撴潻?commit message 閹存牕顕拠婵撶礉娑撳秴鍟撻弬鍥ㄣ€傞妴?- 缁備焦顒?`mN-review.md`閵嗕梗task-XX.md`閵嗕梗notes-閺冦儲婀?md` 鏉╂瑧琚稉鈧▎鈩冣偓褎鏋冩禒璁圭礄`docs:check` 娴兼氨娲块幒銉﹀Г闁挎瑱绱氶妴?
-### 3. 閺傚洣娆㈡０鍕暬閿涘牐绉存禍鍡楀帥閸氬牆鑻熼敍?
+## 全部主题
 
-| 閻╊喖缍?              | 娑撳﹪妾? |
-| --------------------- | --------- |
-| `design/`             | 15 缁?    |
-| `subsystems/`         | 25 缁?    |
-| `operations/`         | 8 缁?     |
-| 閸忋劋绮?`docs/**.md` | 60 缁?    |
+### 仓库与发布
 
-鐡掑懓绻冩稉濠囨閺冭绱?*閸忓牆鎮庨獮璺烘倱缁粯鏋冨?*閿涘矁鈧奔绗夐弰顖滄埛缂侇厼濮為弬鍥︽閵?
+- [架构地图：从行情到研究证据](architecture.md)
+- [开发规范](conventions.md)
+- [发布与回滚检查](release-checklist.md)
 
-### 4. 濮ｅ繒鐦掗弬鍥ㄣ€傞惃鍕祼鐎规氨绮ㄩ弸?
+### 业务知识库 · 研究方法与数据口径
 
-````markdown
-# 閺嶅洭顣介敍鍫滅閸欍儴鐦界拠瀛樼娑撳顣介敍?
+- [回测复核：把短线判断变成可证伪问题](business/backtest.md)
+- [市场宽度：涨跌家数和热力图为什么对不上](business/breadth.md)
+- [时间截面：当时真的能看到这条数据吗](business/point-in-time.md)
+- [候选筛选：先定范围，再看排名](business/screening.md)
+- [短线预期差：从盘前预案到竞价与分时](business/short-term-expectations.md)
+- [短线结构：连板梯队、穿越与补涨的证伪](business/short-term-rotation.md)
+- [短线生存：谁在接力，谁在承担最后一次分歧](business/short-term-survival.md)
 
-> 閻樿埖鈧緤绱伴悳鎷岊攽 | 閺堚偓閸氬孩鐗崇€电櫢绱癥YYY-MM-DD | 閻╃鍙ф禒锝囩垳閿涙俺鐭惧?
-## 缂佹捁顔?/ 婵傛垹瀹?      閳?閸忓牏绮伴懗鐣屾暏閻ㄥ嫪绗㈢憲?
+### 设计原则与模块边界
 
-## 閸欙絽绶炴稉搴ょ珶閻?       閳?閸楁洑缍呴妴渚€妲囬崐鍏兼降濠ф劑鈧礁銇戠拹銉嚔娑?
+- [A 股短线 playbook（方法论）](design/ashare-playbook.md)
+- [A 股数据源目录（一手优先）](design/data-sources-catalog.md)
+- [数据源清单与接入要求](design/data-sources.md)
+- [数据库设计：全端单一 SQLite](design/database.md)
+- [内置库与数据分发设计](design/embedded-db.md)
+- [多语言与主题](design/i18n-theme.md)
+- [数据源接口层规范](design/interface-layer.md)
+- [定时数据面（jobs）](design/jobs.md)
+- [市场模块设计](design/markets.md)
+- [性能设计：热点消除、派生读模型与基准](design/performance.md)
+- [多端设计（Web / 桌面 / 移动）](design/platforms.md)
+- [量化方法学规范（Quant OS）](design/quant-os.md)
+- [系统配置与数据源调用规则](design/system-config.md)
+- [capability / vendor 抽象](design/vendor-abstraction.md)
 
-## 瀹歌尙鐓＄紓鍝勫經          閳?娑撳秷顥婃担婊冪暚閺?```
+### 业务契约与实现
 
-- 閺嶅洭顣芥稉宥呭晸閵嗗瞼顑?N 鏉烆喓鈧秲鈧xx閵嗗秲鈧?- 缂佹捁顔戣箛鍛淬€忛張澶庣槈閹诡噯绱伴崨鎴掓姢閵嗕礁鐤勫ù瀣殶鐎涙ぜ鈧焦鏋冩禒鎯扮熅瀵板嫸绱辨稉宥呭晸閺冪姵纭舵宀冪槈閻ㄥ嫨鈧苯鍑＄€瑰本鍨氶妴宥冣偓?- 闂冨牆鈧棿绗岀敮鎼佸櫤**娑撳秵澧滈幎?*閿涙艾鍟撳〒鍛降濠ф劧绱欐禒锝囩垳閺傚洣娆?`data/`閿涘绱濇禒銉ゅ敩閻椒璐熼崙鍡愨偓?- 婢舵牠鍎存径杈Е濠ф劘顩﹂崘娆愮閵嗗奔绗夐崣顖滄暏 + 娑撹桨绮堟稊鍫涒偓宥忕礉娑撳秷顩﹂惇浣烘殣閵?
-### 5. 閻㈢喎鎳￠崨銊︽埂
+- [Agent 自动化任务](subsystems/agent-automations.md)
+- [Agent 运行时、模式与工作区](subsystems/agent-harness.md)
+- [API 双语：错误文案、说明文案、`/docs` 与 OpenAPI](subsystems/api-i18n.md)
+- [审计日志与策略生命周期](subsystems/audit-log.md)
+- [必盈数据（biyingapi）数据源](subsystems/biying.md)
+- [同花顺 Fuyao 数据源](subsystems/fuyao.md)
+- [接口降级、等级与数据修复](subsystems/interface-fallback.md)
+- [分时接口 + API（今日分时 / 5·15·30·60 分钟 K 线）](subsystems/intraday.md)
+- [双知识库：发布、检索与个人笔记](subsystems/knowledge.md)
+- [首页行情：来源、分母与刷新](subsystems/market-board.md)
+- [MCP action 目录与外部 AI 接入](subsystems/mcp.md)
+- [模型选择、调用预算与用量归因](subsystems/model-routing.md)
+- [多资产数据基础设施（基金 / 期货）](subsystems/multi-asset.md)
+- [时点数据与 as-of 快照](subsystems/pit-snapshot.md)
+- [组合快照与团队输入](subsystems/portfolio-snapshot.md)
+- [可复现登记（Reproducibility Registry）](subsystems/reproducibility.md)
+- [角色权限与人工审批](subsystems/roles.md)
+- [选股器（Screener）](subsystems/screener.md)
+- [采集与数据包 CLI 的扩展边界](subsystems/script-layout.md)
+- [个股页与个股档案 API](subsystems/symbol-profile.md)
+- [研究团队：角色隔离与裁决](subsystems/team-roles.md)
+- [验证引擎的取数与降级](subsystems/validation-datasource.md)
 
-| 閹懎鍠?                                     | 婢跺嫮鎮?                                                                                             |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| 閺傚洦銆傞幓蹇氬牚閻ㄥ嫪鍞惍浣稿嚒閸掔娀娅? | 閻╁瓨甯撮崚鐘绘珟閺傚洦銆傞敍鍫熷灗閸氬牆鑻熸潻娑欐禌娴狅絾鏋冨锝忕礆                                |
-| 鐞氼偅鏌婄拋鎹愵吀閸欐牔鍞?                  | 閸掔姵妫弬鍥ㄣ€傞敍宀€绮ㄧ拋鍝勮嫙閸忋儲鏌婇弬鍥ㄣ€傞敍娌梙istory.md` 鐠侀绔寸悰灞藉枀缁涙牕褰夐弴? |
-| 闂€鎸庢埂閺堫亝鐗崇€电櫢绱? 90 婢垛晪绱?     | `docs:check` 閸欘亣顒熼崨濠忕幢娑撳顐奸弨鐟板З閺冭埖鐗崇€电懓鑻熼弴瀛樻煀閺冦儲婀?                   |
-| 娑撯偓濞嗏剝鈧嗩唶瑜?                       | 娑撳秴缂撻弬鍥︽閿涙稓绮ㄧ拋楦跨箻閻滄媽顢戦弬鍥ㄣ€傞敍灞炬闂傚鍤庢潻?`history.md`                 |
+### 运行与排障
 
-### 6. 闁剧偓甯存稉搴㈩梾閺?
+- [数据采集边界与批量任务规则](operations/crawl-policy.md)
+- [每日 PIT 快照：登记、检查与补建](operations/daily-snapshot-ops.md)
+- [主机限速、预算与熔断](operations/host-politeness.md)
+- [数据源探针：运行、诊断和恢复](operations/probe-operations.md)
+- [运行期密钥与本地配置](operations/secrets.md)
+- [数据源等级：人工约束与自动建议](operations/tier-policy.md)
 
-- 閸愬懘鍎撮柧鐐复閻?*閻╃顕捄顖氱窞**閿涘瞼顩﹀銏犵穿閻劌鍑￠崚鐘绘珟閻╊喖缍嶉敍鍧刪istory/reviews/`閵嗕梗architecture-notes/`閵嗕梗screenshots/` 闁棄鍑℃惔鐔风磾閿涘鈧?- 閹绘劒姘﹂崜宥堢箥鐞涘矉绱?
-```bash
-pnpm docs:check
-```
-````
-
-濡偓閺屻儱鍞寸€圭櫢绱伴崸蹇涙懠閵嗕浇顫︾粋浣诡剾閻ㄥ嫭鏋冩禒璺烘倳閵嗕胶娲拌ぐ鏇熸瀮娴犲爼顣╃粻妞尖偓涓? 缂傚搫銇戦妴浣界箖閺冩儼鐭惧鍕穿閻劊鈧?
-
-## 缁便垹绱?
-
-### design/
-
-[markets](./design/markets.md) 璺?[database](./design/database.md) 璺?[embedded-db](./design/embedded-db.md) 璺?[interface-layer](./design/interface-layer.md) 璺?[vendor-abstraction](./design/vendor-abstraction.md) 璺?[data-sources](./design/data-sources.md) 璺?[data-sources-catalog](./design/data-sources-catalog.md) 璺?[quant-os](./design/quant-os.md) 璺?[agent-harness](./design/agent-harness.md) 璺?[ashare-playbook](./design/ashare-playbook.md) 璺?[platforms](./design/platforms.md) 璺?[i18n-theme](./design/i18n-theme.md)
-
-### subsystems/
-
-[roles](./subsystems/roles.md) 璺?[risk](./subsystems/risk.md) 璺?[gates](./subsystems/gates.md) 璺?[attribution](./subsystems/attribution.md) 璺?[paper](./subsystems/paper.md) 璺?[portfolio-snapshot](./subsystems/portfolio-snapshot.md) 璺?[portfolio-derivation](./subsystems/portfolio-derivation.md) 璺?[pit-snapshot](./subsystems/pit-snapshot.md) 璺?[reproducibility](./subsystems/reproducibility.md) 璺?[audit-log](./subsystems/audit-log.md) 璺?[reproducibility (sandbox)](./subsystems/reproducibility.md) 璺?[usage-attribution](./subsystems/usage-attribution.md) 璺?[agent-budget-routing](./subsystems/agent-budget-routing.md) 璺?[model-routing](./subsystems/model-routing.md) 璺?[team-roles](./subsystems/team-roles.md) 璺?[intraday](./subsystems/intraday.md) 璺?[symbol-profile](./subsystems/symbol-profile.md) 璺?[interface-fallback](./subsystems/interface-fallback.md) 璺?[validation-datasource](./subsystems/validation-datasource.md) 璺?[biying](./subsystems/biying.md) · [script-layout](./subsystems/script-layout.md) · [mcp](./subsystems/mcp.md)
-
-### operations/
-
-[crawl-policy](./operations/crawl-policy.md) 璺?[host-politeness](./operations/host-politeness.md) 璺?[probe-operations](./operations/probe-operations.md) 璺?[tier-policy](./operations/tier-policy.md) 璺?[secrets](./operations/secrets.md) 路 [daily-snapshot-ops](./operations/daily-snapshot-ops.md)
+<!-- knowledge:end -->

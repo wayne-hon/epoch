@@ -1,6 +1,6 @@
 # 内置库与数据分发设计
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`packages/local-db/src/`、`packages/core/src/data-packs/`、`packages/db/src/scripts/pack/`
+> 依据：[`local-db`](../../packages/local-db/src) · [`data-packs`](../../packages/core/src/data-packs) · [`pack`](../../packages/db/src/scripts/pack)
 
 ## 结论 / 契约
 
@@ -91,7 +91,7 @@ Node 实现（`@epoch/local-db`）是参考语义；Tauri/Capacitor 按同一份
 
 ### 容量预算（约束上限）
 
-以下数字是**预算上限**，不是某次测量结果；pack 的实际体积/编码耗时以 [内嵌库基准](../data/bench-embedded-db.json) 为准。
+以下数字是**预算上限**，不是某次测量结果；pack 的实际体积/编码耗时以 `pnpm bench:sqlite` 生成的本地报告 `docs/data/bench-embedded-db.json` 为准。
 
 | 项                   | 预算上限                                    | 约束方式                                            |
 | -------------------- | ------------------------------------------- | --------------------------------------------------- |

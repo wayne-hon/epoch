@@ -2,11 +2,10 @@
 
 import type { InstrumentDetail } from "@epoch/core";
 import { formatPercent, formatPrice, formatSigned } from "@epoch/core";
-import { Badge, buttonVariants, cn, Skeleton } from "@epoch/ui";
-import { Bot, FlaskConical, LineChart as LineChartIcon } from "lucide-react";
-import Link from "next/link";
+import { Badge, cn, Skeleton } from "@epoch/ui";
 import { LiveBadge } from "@/components/ui/live-badge";
 import { assetClassLabelKey, marketLabelKey, useI18n } from "@/lib/i18n";
+import { SymbolWatchlist } from "../watchlist/add-symbol-control";
 import { quoteToneClass } from "./tone";
 
 export interface HeaderQuote {
@@ -21,7 +20,7 @@ export interface HeaderQuote {
 
 /**
  * 同花顺式行情头：名称、代码、交易所/市场/资产徽标，大字最新价与数据时间，
- * 以及「去验证 / 问 Agent / 去研究」三个动作。
+ * 以及自选入口。
  *
  * The header still renders while the detail request is in flight (skeleton
  * name/badges), so the page never collapses to a blank screen.
@@ -40,7 +39,6 @@ export function SymbolHeader({
 }) {
   const { t, formatDate } = useI18n();
   const currency = detail?.currency ?? "CNY";
-  const encoded = encodeURIComponent(symbol);
 
   return (
     <header className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -116,24 +114,7 @@ export function SymbolHeader({
         )}
 
         <div className="flex flex-wrap gap-1.5">
-          <Link
-            href={`/validation?symbol=${encoded}`}
-            className={cn(buttonVariants({ variant: "accent", size: "sm" }))}
-          >
-            <FlaskConical className="size-3.5" /> {t("symbol.actions.validate")}
-          </Link>
-          <Link
-            href={`/agent?symbol=${encoded}`}
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-          >
-            <Bot className="size-3.5" /> {t("symbol.actions.agent")}
-          </Link>
-          <Link
-            href={`/research?symbol=${encoded}`}
-            className={cn(buttonVariants({ variant: "ghost", size: "sm" }))}
-          >
-            <LineChartIcon className="size-3.5" /> {t("symbol.actions.research")}
-          </Link>
+          {(detail || identity) && <SymbolWatchlist symbol={symbol} />}
         </div>
       </div>
     </header>

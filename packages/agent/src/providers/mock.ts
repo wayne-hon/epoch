@@ -1,3 +1,4 @@
+import { ledgerCommand, ledgerName, memoryCommand } from "../capabilities";
 import type { ChatMessage, CompletionRequest, Model, StreamEvent, StreamFn, Usage } from "../types";
 
 export const MOCK_MODEL: Model = {
@@ -85,7 +86,7 @@ export function createMockProvider(options: MockProviderOptions = {}): StreamFn 
 
     if (last?.role === "tool") {
       const toolResults = collectToolResults(request.messages);
-      const text = composeAnswer(toolResults);
+      const text = composeAnswer(toolResults, /[\u4e00-\u9fff]/.test(lastUser.content));
       yield* streamText(text, delayMs);
       return;
     }
@@ -95,15 +96,45 @@ export function createMockProvider(options: MockProviderOptions = {}): StreamFn 
       return;
     }
 
-    const userText = lastUser.content;
+    const previous = request.messages.at(-2);
+    const prior =
+      previous?.role === "tool" && previous.name === "ask_user"
+        ? request.messages.slice(0, -1).findLast((message) => message.role === "user")
+        : undefined;
+    const userText =
+      prior && !memoryCommand(lastUser.content)
+        ? `${prior.content} ${lastUser.content}`
+        : lastUser.content;
     const market = detectMarket(userText, defaultMarket);
-    const planned = planCalls(
-      userText,
-      symbols,
-      aliases,
-      request.tools.map((tool) => tool.name),
-      market,
+    const previousAnswer = request.messages.findLast(
+      (message) => message.role === "assistant" && message.content.trim(),
     );
+    const team = request.tools.find((t) => t.name === collaborationName);
+    const goal = teamCommand.exec(userText.trim())?.[1];
+    const planned: PlannedCall[] =
+      team && goal
+        ? [
+            {
+              name: collaborationName,
+              args: Object.fromEntries(
+                Object.keys(team.parameters.properties ?? {}).map((key) => [
+                  key,
+                  `${key}: ${goal.slice(0, 450)}`,
+                ]),
+              ),
+            },
+          ]
+        : /^(保存报告|save report)$/i.test(lastUser.content.trim()) &&
+            request.tools.some((tool) => tool.name === "save_report") &&
+            previousAnswer
+          ? [{ name: "save_report", args: { name: "research", content: previousAnswer.content } }]
+          : planCalls(
+              userText,
+              symbols,
+              aliases,
+              request.tools.map((tool) => tool.name),
+              market,
+            );
 
     if (planned.length === 0 || request.tools.length === 0) {
       yield* streamText(
@@ -160,13 +191,180 @@ function planCalls(
 ): PlannedCall[] {
   const upper = text.toUpperCase();
   const mentioned = symbols.filter((symbol) => upper.includes(symbol));
+  for (const ticker of upper.match(/\b(?:\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]+-USD)\b/g) ?? [])
+    if (!mentioned.includes(ticker)) mentioned.push(ticker);
   for (const [alias, symbol] of Object.entries(aliases)) {
     if (text.includes(alias) && !mentioned.includes(symbol)) mentioned.push(symbol);
   }
   const uniqueMentioned = [...new Set(mentioned)].slice(0, 3);
   const lower = text.toLowerCase();
   const has = (name: string) => toolNames.includes(name);
+  if (ledgerCommand.test(text.trim()))
+    return has(ledgerName) ? [{ name: ledgerName, args: {} }] : [];
   const fallbackSymbol = MARKET_DEFAULT_SYMBOL[market] ?? "600519.SH";
+  if (/^(压缩上下文|compact context)$/i.test(text.trim()))
+    return has("compact_context") ? [{ name: "compact_context", args: {} }] : [];
+  const finding = /^(?:提炼知识|propose finding)[:：\s]+(.+)$/i.exec(text.trim());
+  if (finding) {
+    const [body = "", evidence = "", scope = ""] = finding[1]!
+      .split(/[|｜]/)
+      .map((part) => part.trim());
+    return has("propose_finding")
+      ? [{ name: "propose_finding", args: { title: body.slice(0, 42), body, evidence, scope } }]
+      : [];
+  }
+  const lookup = /^(?:查知识库|知识库|search knowledge|library)[:：\s]+(.+)$/i.exec(text.trim());
+  if (lookup)
+    return has("search_knowledge")
+      ? [{ name: "search_knowledge", args: { query: lookup[1]!.trim() } }]
+      : [];
+  const command = memoryCommand(text);
+  if (command)
+    return has("research_memory")
+      ? [{ name: "research_memory", args: { action: command.action } }]
+      : [];
+  if (/团队审查|团队研究|多.?agent|team review/i.test(text))
+    return has("team_review") ? [{ name: "team_review", args: { question: text } }] : [];
+  if (
+    !uniqueMentioned.length &&
+    /短线环境|市场环境|市场风格|market regime/.test(lower) &&
+    !/回测|backtest|竞价|auction/.test(lower)
+  ) {
+    const end = lower.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    const width = lower.match(/(?:每段|每窗|window)\s*(\d+)/)?.[1];
+    return has("review_market_regime")
+      ? [
+          {
+            name: "review_market_regime",
+            args: {
+              ...(end && { end }),
+              ...(width && { window: Number(width) }),
+              ...(/当时可知|as_known/.test(lower) && { timing: "as_known" }),
+            },
+          },
+        ]
+      : [];
+  }
+  if (
+    !uniqueMentioned.length &&
+    /接力|弱股修复|弱势反转|relay/.test(lower) &&
+    /回测|验证|有效|优势|backtest|edge/.test(lower)
+  ) {
+    if (!has("backtest_relay") || /竞价|分时|题材|auction|intraday/.test(lower)) return [];
+    const sessions = lower.match(/(\d+)\s*(?:个交易日|sessions)/)?.[1];
+    const end = lower.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+    return [
+      {
+        name: "backtest_relay",
+        args: {
+          ...(sessions && { sessions: Number(sessions) }),
+          ...(end && { end }),
+          ...(/当时可知|as_known/.test(lower) && { timing: "as_known" }),
+        },
+      },
+    ];
+  }
+  const review = /^(?:复核量价|review factors)\s+([\w.-]+)$/i.exec(text.trim());
+  if (review) {
+    const symbol = review[1]!.toUpperCase();
+    return ["get_candles", "get_indicators"]
+      .filter(has)
+      .map((name) => ({ name, args: { symbol, interval: "1d" } }));
+  }
+  if (
+    /多因子|放量|突破前(?:20日)?(?:收盘)?高|行业宽度|量价异动|factor scan|volume surge|sector breadth/i.test(
+      text,
+    )
+  ) {
+    if (!has("discover_market")) return [];
+    const ratio = lower.match(
+      /(?:放量|量比|volume surge)\s*(?:至少|>=|at least)?\s*(\d+(?:\.\d+)?)\s*(?:倍|x)/,
+    )?.[1];
+    const loss = lower.match(/(?:回撤|drawdown)\s*(?:不超过|<=|at most)?\s*(\d+(?:\.\d+)?)%/)?.[1];
+    const limit = lower.match(/(?:前|top)\s*(\d+)(?!\d|\s*日)/)?.[1];
+    const minReturn = lower.match(
+      /20\s*日(?:涨幅|涨跌幅|收益率)\s*(?:至少|>=|不低于)\s*(-?\d+(?:\.\d+)?)%/,
+    )?.[1];
+    const volume = /放量|volume surge/.test(lower);
+    const breakout = /突破|breakout/.test(lower);
+    return [
+      {
+        name: "discover_market",
+        args: {
+          market,
+          rank: breakout
+            ? "breakout"
+            : /低回撤|low drawdown/.test(lower)
+              ? "resilience"
+              : volume
+                ? "volume"
+                : "relative",
+          breakout,
+          aboveAverage: /均线之上|站上|走强|above average/.test(lower),
+          risingToday: /上涨|走强|rising/.test(lower),
+          ...(ratio || volume ? { minVolumeRatio: ratio ? Number(ratio) : 1.5 } : {}),
+          ...(minReturn ? { minReturn: Number(minReturn) / 100 } : {}),
+          ...(loss ? { maxLoss: Number(loss) / 100 } : {}),
+          ...(limit ? { limit: Number(limit) } : {}),
+        },
+      },
+    ];
+  }
+  if (/筛选|选股|涨幅榜|跌幅榜|screen market|top gainers|top losers/i.test(text)) {
+    const limit = lower.match(/(?:前|top\s*)(\d+)/)?.[1];
+    const min = lower.match(/(?:至少|不低于|>=|at least)\s*(-?\d+(?:\.\d+)?)\s*%/)?.[1];
+    return has("screen_market")
+      ? [
+          {
+            name: "screen_market",
+            args: {
+              market,
+              rank: /跌幅|losers/.test(lower)
+                ? "losers"
+                : /成交量|volume/.test(lower)
+                  ? "volume"
+                  : "gainers",
+              limit: limit ? Number(limit) : 10,
+              ...(min ? { minChange: Number(min) / 100 } : {}),
+            },
+          },
+        ]
+      : [];
+  }
+  if (has("get_candles") && /收盘价走势|close history/i.test(text)) {
+    const symbol = text.match(/(?:收盘价走势|close history)\s*([\w.-]+)/i)?.[1];
+    if (symbol) return [{ name: "get_candles", args: { symbol, interval: "1d", limit: 60 } }];
+  }
+  if (has("ask_user") && !uniqueMentioned.length && /backtest|回测|技术面|technical/.test(lower)) {
+    const backtest = /backtest|回测/.test(lower);
+    const zh = /[\u4e00-\u9fff]/.test(text);
+    const action = zh
+      ? backtest
+        ? "回测"
+        : "技术面分析"
+      : backtest
+        ? "Backtest"
+        : "Technical analysis";
+    const options = [...new Set([fallbackSymbol, ...symbols])].filter((symbol) =>
+      market === "cn"
+        ? /\.(SH|SZ|BJ)$/.test(symbol)
+        : market === "hk"
+          ? symbol.endsWith(".HK")
+          : market === "crypto"
+            ? symbol.includes("-")
+            : /^[A-Z]+$/.test(symbol),
+    );
+    if (options.length < 2) return [];
+    return [
+      {
+        name: "ask_user",
+        args: {
+          question: zh ? `${action}哪个标的？` : `${action}: which instrument?`,
+          choices: options.slice(0, 3),
+        },
+      },
+    ];
+  }
 
   if (has("run_backtest") && /backtest|回测|策略回测/.test(lower)) {
     const period = text.match(/(\d{1,3})\s*[/ ]\s*(\d{1,3})/);
@@ -235,7 +433,7 @@ function collectToolResults(messages: ChatMessage[]): Array<{ name: string; cont
   return results;
 }
 
-function composeAnswer(results: Array<{ name: string; content: string }>): string {
+function composeAnswer(results: Array<{ name: string; content: string }>, zh: boolean): string {
   if (results.length === 0) return "The tool returned no data.";
 
   const sections: string[] = [];
@@ -246,6 +444,44 @@ function composeAnswer(results: Array<{ name: string; content: string }>): strin
       continue;
     }
     switch (result.name) {
+      case "search_knowledge": {
+        const hits = Array.isArray(value.hits) ? value.hits.map(asRecord) : [];
+        sections.push(
+          hits.length
+            ? hits
+                .map(
+                  (hit) =>
+                    `[${String(hit.title).replace(/[[\]]/g, "")}](${hit.url}) · ${hit.version}`,
+                )
+                .join("\n\n")
+            : "未找到相关知识 / No matching sources.",
+        );
+        break;
+      }
+      case collaborationName: {
+        const rows = Array.isArray(value.members) ? value.members.map(asRecord) : [];
+        sections.push(
+          zh ? "**模拟协作汇总**" : "**Demo team summary**",
+          ...rows.map((r) => `- ${r.name} · ${r.focus}: ${r.report || r.status}`),
+        );
+        break;
+      }
+      case "team_review":
+        sections.push(`${value.status} · ${value.verdict}: ${value.reason}`);
+        break;
+      case "discover_market":
+        sections.push(describeDiscovery(value, zh));
+        break;
+      case "get_candles":
+        sections.push(
+          `**${value.symbol}** · ${value.from} → ${value.to} · ${value.bars} bars · ${formatPercent(value.changePercent)}`,
+        );
+        break;
+      case "screen_market":
+        sections.push(
+          `${value.source} · ${value.date || "N/A"} · ${value.matched} / ${value.eligible}`,
+        );
+        break;
       case "get_market_overview":
         sections.push(describeOverview(value));
         break;
@@ -258,6 +494,41 @@ function composeAnswer(results: Array<{ name: string; content: string }>): strin
       case "run_backtest":
         sections.push(describeBacktest(value));
         break;
+      case "review_market_regime": {
+        sections.push(
+          zh
+            ? "短线环境 · 开盘至收盘价格观察，非交易收益"
+            : "Market environment · price observations only",
+        );
+        for (const period of [value.previous, value.recent].map(asRecord)) {
+          if (!period.from) continue;
+          sections.push(
+            `${period.from} → ${period.to} · ${period.paired}/${asRecord(value.config).window} · ${zh ? "强组减平组" : "Strong vs flat"} ${period.strongSpread == null ? "—" : formatPercent(period.strongSpread)} · ${zh ? "弱组减平组" : "Weak vs flat"} ${period.weakSpread == null ? "—" : formatPercent(period.weakSpread)}`,
+          );
+        }
+        if (!value.shift)
+          sections.push(
+            zh ? "配对日不完整，无法判断环境变化。" : "Incomplete samples; no shift inferred.",
+          );
+        break;
+      }
+      case "backtest_relay": {
+        const h = asRecord(value.holdout);
+        sections.push(
+          zh
+            ? `接力回测 · ${value.status} · 日线模拟，非完整时点验证`
+            : `Relay · ${value.status} · daily proxy, not PIT`,
+        );
+        if (h.from) sections.push(`${h.from} → ${h.to} · ${h.matched}/${h.scheduled}`);
+        if (value.status === "insufficient_data")
+          sections.push(zh ? "数据不足，不作收益判断。" : "Insufficient data.");
+        else if (Array.isArray(h.groups))
+          for (const g of h.groups.map(asRecord))
+            sections.push(
+              `${g.group} · net ${g.net == null ? "—" : formatPercent(g.net)} · open ${g.open}`,
+            );
+        break;
+      }
       case "search_instruments":
         sections.push(describeSearch(value));
         break;
@@ -271,6 +542,51 @@ function composeAnswer(results: Array<{ name: string; content: string }>): strin
 
   sections.push("_Synthetic demo data. Hypothetical results, not investment advice._");
   return sections.join("\n\n");
+}
+
+function describeDiscovery(data: Record<string, unknown>, zh: boolean) {
+  const rows = Array.isArray(data.rows) ? data.rows.map(asRecord) : [];
+  const group = Array.isArray(data.groups) ? asRecord(data.groups[0]) : {};
+  const header = `**${data.from || "—"} → ${data.to || "—"}** · ${zh ? "可比样本" : "Aligned"} ${data.eligible}/${data.total} · ${zh ? "命中" : "Matches"} ${data.matched}`;
+  if (!data.eligible)
+    return (
+      header +
+      (zh
+        ? "\n\n缺少日期一致的 21 根有效日线，无法判断强弱。"
+        : "\n\nNo comparable 21-bar window. Evidence is insufficient.")
+    );
+  if (!rows.length)
+    return (
+      header +
+      (zh
+        ? "\n\n没有标的同时满足条件。可逐项放宽条件再比对。"
+        : "\n\nNo match. Relax one condition at a time.")
+    );
+  const lines = [header];
+  for (const row of rows.slice(0, 3)) {
+    const risk =
+      Number(row.return5) < 0
+        ? zh
+          ? "近 5 日走弱"
+          : "negative 5-session return"
+        : Number(row.breakoutGap) <= 0
+          ? zh
+            ? "未突破前 20 日收盘高点"
+            : "below or at prior closing high"
+          : zh
+            ? "突破能否持续仍需验证"
+            : "breakout persistence untested";
+    lines.push(
+      `- **${row.symbol}** · ${formatNumber(row.volumeRatio)}× · 20D ${formatPercent(row.return20)} · ${zh ? "最大回撤" : "MDD"} ${formatPercent(row.drawdown)} — ${risk}`,
+    );
+  }
+  if (group.sector)
+    lines.push(
+      zh
+        ? `命中数最多的行业：${group.sector}（${group.hits}/${group.size}）。当日上涨占比 ${(Number(group.breadth) * 100).toFixed(1)}%，命中数不代表行业整体强弱。`
+        : `Most matches: ${group.sector} (${group.hits}/${group.size}). Advancing: ${(Number(group.breadth) * 100).toFixed(1)}%. Counts depend on group size.`,
+    );
+  return lines.join("\n\n");
 }
 
 function describeOverview(value: Record<string, unknown>): string {
@@ -437,3 +753,5 @@ function findLast<T>(items: readonly T[], predicate: (item: T) => boolean): T | 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+import { collaborationName, teamCommand } from "../capabilities";

@@ -1,13 +1,14 @@
-import { createDatasourceClient, registerBuiltinEndpoints } from "@epoch/datasource";
+import { liveSession } from "@epoch/core";
 import {
   type Db,
   findInstrumentBySymbol,
   getFeaturedWatchlist,
   upsertAuctionBookSnapshots,
 } from "@epoch/db";
+import { marketData } from "../datasource/client";
 
 /** Five-level book endpoint; during an auction 买一/卖一 sizes are the 未匹配余量. */
-const DEPTH_ENDPOINT = "cn.equity.depth_biying";
+const DEPTH_ENDPOINT = "quote.depth.cn";
 const SAMPLE_INTERVAL_MS = 5_000;
 const SAMPLE_TIMEOUT_MS = 8_000;
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1_000;
@@ -27,8 +28,7 @@ const WINDOWS: readonly SampleWindow[] = [
 /** Which auction window (if any) covers `now`; weekends have none. */
 export function sampleWindowAt(now: Date): SampleWindow | null {
   const local = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
-  const weekday = local.getUTCDay();
-  if (weekday === 0 || weekday === 6) return null;
+  if (!liveSession("cn", now).live) return null;
   const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
   return (
     WINDOWS.find((window) => minute >= window.startMinute && minute < window.endMinute) ?? null
@@ -77,6 +77,7 @@ interface SamplerOptions {
   db: Db;
   logger: LogSink;
   intervalMs?: number;
+  observe?: <T>(work: () => Promise<T>, date: string) => Promise<T>;
   /** Extra symbols beyond the featured watchlist (comma list in env). */
   symbols?: readonly string[];
 }
@@ -93,16 +94,14 @@ export function startAuctionBookSampler(options: SamplerOptions): () => void {
   const extraSymbols = (options.symbols ?? [])
     .map((symbol) => symbol.trim().toUpperCase())
     .filter((symbol) => symbol.length > 0);
-  let client: ReturnType<typeof createDatasourceClient> | null = null;
   let inFlight = false;
   let lastSampleAt = 0;
 
-  const sample = async (window: SampleWindow): Promise<void> => {
-    registerBuiltinEndpoints();
-    client ??= createDatasourceClient();
+  const sample = async (window: SampleWindow): Promise<"skipped" | "ok"> => {
+    const client = marketData;
     const featured = await getFeaturedWatchlist(options.db, "cn");
     const symbols = [...new Set([...(featured?.symbols ?? []), ...extraSymbols])];
-    if (symbols.length === 0) return;
+    if (symbols.length === 0) return "skipped";
     const date = shanghaiDate(new Date());
     const samples: Array<{
       instrumentId: string;
@@ -118,7 +117,11 @@ export function startAuctionBookSampler(options: SamplerOptions): () => void {
       try {
         const instrument = await findInstrumentBySymbol(options.db, symbol);
         if (instrument === null) continue;
-        const run = await client.run(DEPTH_ENDPOINT, { symbol }, { timeoutMs: SAMPLE_TIMEOUT_MS });
+        const run = await client.run(
+          symbol.endsWith(".BJ") ? "quote.depth.bse.cn" : DEPTH_ENDPOINT,
+          { symbol },
+          { timeoutMs: SAMPLE_TIMEOUT_MS },
+        );
         samples.push({
           instrumentId: instrument.id,
           date,
@@ -137,9 +140,10 @@ export function startAuctionBookSampler(options: SamplerOptions): () => void {
         );
       }
     }
-    if (samples.length === 0) return;
+    if (samples.length === 0) throw new Error("No auction samples returned");
     await upsertAuctionBookSnapshots(options.db, samples);
     options.logger.info({ window: window.kind, symbols: samples.length }, "[auction-book] sampled");
+    return "ok";
   };
 
   const timer = setInterval(
@@ -151,7 +155,11 @@ export function startAuctionBookSampler(options: SamplerOptions): () => void {
       if (Date.now() - lastSampleAt < intervalMs - 500) return;
       inFlight = true;
       lastSampleAt = Date.now();
-      void sample(window)
+      void (
+        options.observe
+          ? options.observe(() => sample(window), shanghaiDate(new Date()))
+          : sample(window)
+      )
         .catch((error) => {
           options.logger.warn(
             { error: error instanceof Error ? error.message : String(error) },

@@ -92,6 +92,7 @@ export interface Usage {
 }
 
 export interface Model {
+  effort?: import("./workspace").Effort;
   provider: string;
   id: string;
   label: string;
@@ -157,6 +158,9 @@ export interface ToolResult {
 }
 
 export interface AgentTool<TParameters extends z.ZodType = z.ZodType> {
+  /** Trusted tool definition only, never read from model arguments. */
+  timeoutMs?: number;
+  defaultArgs?: Record<string, unknown>;
   name: string;
   label: string;
   /** Chinese label for the zh UI. */
@@ -240,6 +244,7 @@ export type AgentEvent =
 export type AgentEventListener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
 
 export interface CompactionOptions {
+  triggerPercent?: number;
   /** Approximate number of recent tokens to keep verbatim. */
   keepRecentTokens?: number;
   /** Headroom reserved below the model context window before auto-compaction. */
@@ -262,6 +267,10 @@ export interface AgentOptions {
     context: AfterToolCallContext,
   ) => ToolResult | undefined | Promise<ToolResult | undefined>;
   toolExecution?: ToolExecutionMode;
+  /** Maximum simultaneous executions per batch. Defaults to 4. */
+  maxParallelTools?: number;
+  /** Reject an oversized batch before executing any call. Defaults to 32. */
+  maxToolCallsPerTurn?: number;
   /** Maximum assistant turns in one run. Guards against runaway tool loops. */
   maxTurns?: number;
   /** Per-tool execution timeout. Defaults to 30 seconds. */

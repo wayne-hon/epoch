@@ -1,3 +1,4 @@
+import { cnMarket, isMarketTradingDay } from "@epoch/core";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "../client";
 import { loadRootEnv } from "../load-env";
@@ -102,7 +103,7 @@ async function main(): Promise<void> {
         const high = Math.max(open, close) * (1 + random() * 0.012);
         const low = Math.min(open, close) * (1 - random() * 0.012);
         const day = new Date(cursor);
-        if (day.getUTCDay() !== 0 && day.getUTCDay() !== 6) {
+        if (isMarketTradingDay(day, cnMarket.definition)) {
           bars.push({
             instrumentId: instrument.id,
             interval: "1d",

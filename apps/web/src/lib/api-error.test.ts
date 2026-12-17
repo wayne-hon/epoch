@@ -35,7 +35,7 @@ describe("parseApiError", () => {
 
   it("normalises case and separators in the code", () => {
     expect(parseApiError(apiError("x", 422, "forbidden-role")).code).toBe("FORBIDDEN_ROLE");
-    expect(parseApiError(apiError("x", 400, "killSwitchActive")).code).toBe("KILL_SWITCH_ACTIVE");
+    expect(parseApiError(apiError("x", 400, "rateLimited")).code).toBe("RATE_LIMITED");
   });
 
   it("unwraps a JSON message body and its details", () => {
@@ -56,11 +56,11 @@ describe("parseApiError", () => {
 
   it("accepts a thrown { error: { ... } } envelope", () => {
     const parsed = parseApiError({
-      status: 423,
-      error: { code: "KILL_SWITCH_ACTIVE", message: "Platform is frozen" },
+      status: 429,
+      error: { code: "RATE_LIMITED", message: "Too many requests" },
     });
-    expect(parsed).toMatchObject({ code: "KILL_SWITCH_ACTIVE", status: 423 });
-    expect(parsed.rawMessage).toBe("Platform is frozen");
+    expect(parsed).toMatchObject({ code: "RATE_LIMITED", status: 429 });
+    expect(parsed.rawMessage).toBe("Too many requests");
   });
 
   it("derives the code from the HTTP status when the body has none", () => {
@@ -71,7 +71,6 @@ describe("parseApiError", () => {
     expect(parseApiError(apiError("Request failed", 500, "REQUEST_FAILED")).code).toBe(
       "INTERNAL_ERROR",
     );
-    expect(parseApiError(apiError("Request failed", 423, null)).code).toBe("KILL_SWITCH_ACTIVE");
     expect(parseApiError(apiError("Request failed", 429, null)).code).toBe("RATE_LIMITED");
   });
 
@@ -114,7 +113,6 @@ describe("localizeApiError", () => {
     ["CONFLICT", 409, "errors.CONFLICT"],
     ["UNPROCESSABLE_ENTITY", 422, "errors.UNPROCESSABLE_ENTITY"],
     ["RATE_LIMITED", 429, "errors.RATE_LIMITED"],
-    ["KILL_SWITCH_ACTIVE", 423, "errors.KILL_SWITCH_ACTIVE"],
     ["PROBE_IN_PROGRESS", 409, "errors.PROBE_IN_PROGRESS"],
     ["UNSUPPORTED_MARKET", 400, "errors.UNSUPPORTED_MARKET"],
     ["INTERNAL_ERROR", 500, "errors.INTERNAL_ERROR"],

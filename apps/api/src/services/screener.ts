@@ -1,8 +1,4 @@
-import {
-  createDatasourceClient,
-  DatasourceError,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import { DatasourceError } from "@epoch/datasource";
 import {
   type Db,
   getFeaturedWatchlist,
@@ -21,6 +17,7 @@ import {
   type ScreenerRow,
   type ScreenerSort,
 } from "../contracts";
+import { marketData } from "../datasource/client";
 
 /**
  * Stock screener engine (`POST /api/v1/screener/query`).
@@ -77,19 +74,8 @@ export interface ScreenerDatasourceClient {
 
 let defaultClient: ScreenerDatasourceClient | null = null;
 
-/**
- * Process-wide interface-layer client.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the routes that register the same catalog at
- * import time.
- */
 export function resolveScreenerDatasourceClient(): ScreenerDatasourceClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return defaultClient ?? marketData;
 }
 
 /** Test seam. `null` restores the lazy process-wide client. */

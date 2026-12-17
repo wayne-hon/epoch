@@ -16,9 +16,9 @@ describe("alerter", () => {
     const alerter = createAlerter({ log });
     expect(alerter.enabled).toBe(false);
     const attempted = alerter.send({
-      event: "risk.kill_switch",
+      event: "datasource.probe_failed",
       severity: "critical",
-      message: "frozen",
+      message: "unavailable",
     });
     expect(attempted).toBe(false);
     expect(log).toHaveBeenCalledTimes(1);

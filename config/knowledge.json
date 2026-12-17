@@ -1,0 +1,7 @@
+[
+  { "folder": "", "library": "engineering", "title": "仓库与发布" },
+  { "folder": "business", "library": "business", "title": "业务知识库 · 研究方法与数据口径" },
+  { "folder": "design", "library": "engineering", "title": "设计原则与模块边界" },
+  { "folder": "subsystems", "library": "engineering", "title": "业务契约与实现" },
+  { "folder": "operations", "library": "engineering", "title": "运行与排障" }
+]

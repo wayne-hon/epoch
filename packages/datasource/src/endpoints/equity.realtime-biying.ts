@@ -4,6 +4,7 @@ import { parseBiyingRealtimeSnapshot } from "./cn.bse-biying";
 import {
   BIYING_BASE_URL,
   type BiyingCredentialOptions,
+  biyingStockSymbol,
   createBiyingKeyResolver,
   requireBiyingKey,
   toBiyingCode,
@@ -29,6 +30,8 @@ const response = z.object({
   symbol: z.string().optional(),
   price: z.number().positive(),
   previousClose: z.number().positive(),
+  prevClose: z.number().positive(),
+  timestamp: z.iso.datetime({ offset: true }).optional(),
   open: z.number().positive().optional(),
   high: z.number().positive().optional(),
   low: z.number().positive().optional(),
@@ -55,9 +58,7 @@ export function createBiyingRealtimeEndpoint(
     provider: "biying",
     sourceUrl: BIYING_REALTIME_URL,
     params: z.object({
-      symbol: z
-        .string()
-        .regex(/^\d{6}(?:\.(?:SH|SZ|BJ))?$/i, 'symbol must look like "601857" or "601857.SH"'),
+      symbol: biyingStockSymbol,
     }),
     sampleParams: { symbol: "601857.SH" },
     response,
@@ -68,18 +69,18 @@ export function createBiyingRealtimeEndpoint(
     capability: "quote.snapshot.cn",
     vendor: "biying",
     notes:
-      "GET /hsstock/real/time/{code}.{market}/{licence}。字段同 /hsrl/ssjy 并额外给 pb_ratio：p/yc/ud/pc/zf/tr/pb_ratio/cje/v/pv/t；pc/zf/tr 百分数→比率，pv 为精确股数（v 手×100 兜底），t 为 +08:00 ISO。作为 quote.snapshot.cn 的第二个必盈成员（与 cn.equity.quote_biying 互为主备）。",
+      "GET /hsstock/real/time/{裸码}/{licence}。pv 优先，缺失时按手换算；prevClose 与公开快照同口径。",
     buildRequest: (values) => {
       const key = requireBiyingKey(resolveKey, BIYING_REALTIME_ENDPOINT_ID);
-      const code = toBiyingCode(String(values.symbol));
+      const code = toBiyingCode(String(values.symbol)).slice(0, 6);
       return {
         url: `${BIYING_REALTIME_URL}/${code}/${key}`,
         headers: { Accept: "application/json", "User-Agent": RESEARCH_USER_AGENT },
       };
     },
-    read: async (fetchResponse) => ({
+    read: async (fetchResponse, p) => ({
       body: await fetchResponse.json(),
-      symbol: symbolFromUrl(fetchResponse),
+      symbol: toBiyingCode(String(p.symbol)),
     }),
     parse: (body) => {
       const record =
@@ -89,16 +90,9 @@ export function createBiyingRealtimeEndpoint(
       const raw = record !== undefined && record.body !== undefined ? record.body : body;
       const symbol = record === undefined ? undefined : toTrimmedString(record.symbol);
       const parsed = parseBiyingRealtimeSnapshot(raw, BIYING_REALTIME_ENDPOINT_ID);
-      return symbol === undefined ? parsed : { ...parsed, symbol };
+      return { ...parsed, symbol, prevClose: parsed.previousClose, timestamp: parsed.time };
     },
   });
-}
-
-function symbolFromUrl(fetchResponse: unknown): string | undefined {
-  const url = (fetchResponse as { url?: unknown }).url;
-  if (typeof url !== "string") return undefined;
-  const match = /\/(\d{6}\.(?:SH|SZ|BJ))\//.exec(new URL(url).pathname);
-  return match?.[1];
 }
 
 export const biyingRealtimeEndpoint: EndpointDefinition = createBiyingRealtimeEndpoint();

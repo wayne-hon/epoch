@@ -70,13 +70,6 @@ export const ERROR_MESSAGES: Record<string, ErrorMessageTemplate> = {
     zh: "本次会话的 token 预算已用尽：已使用 {used}/{limit}，剩余 {remaining}，本次请求 {requested}。请提高 AGENT_TOKEN_BUDGET 或开启新会话。",
     en: "Token budget exhausted for this session: {used} of {limit} tokens used (remaining {remaining}, requested {requested}). Raise AGENT_TOKEN_BUDGET or start a new session.",
   },
-  KILL_SWITCH_ACTIVE: {
-    // The paper guard already composes a Chinese message that includes the
-    // freeze reason; `{detail}` keeps that reason verbatim (see docs).
-    zh: "{detail}",
-    en: "The KILL SWITCH is active; paper writes are rejected.",
-    keepDetail: true,
-  },
   PROBE_IN_PROGRESS: {
     zh: "数据源探针扫描正在运行，请在其结束后重试。",
     en: "A datasource probe sweep is already running; retry after it finishes.",
@@ -118,7 +111,7 @@ export const ERROR_MESSAGES: Record<string, ErrorMessageTemplate> = {
 /**
  * One localized explanatory string returned in a response envelope (`note`,
  * `warnings[]`, `method.caveats[]`). Unlike errors there is no machine `code`
- * in the payload, so the catalog key is semantic (`analytics.noBenchmark`) and
+ * in the payload, so the catalog key is semantic (`validation.unknownProvider`) and
  * lives only in the service layer — the wire contract stays `string[]`.
  */
 export interface NoteMessageTemplate {
@@ -127,7 +120,7 @@ export interface NoteMessageTemplate {
 }
 
 /**
- * Bilingual copy for the analytics / validation / portfolio-derivation notes.
+ * Bilingual copy for the validation notes.
  *
  * Services receive the request `locale` explicitly and render through
  * {@link t}; they never read the Hono context. `zh` is the default at every
@@ -137,150 +130,6 @@ export interface NoteMessageTemplate {
  * rule lives in `docs/subsystems/api-i18n.md`.
  */
 export const NOTE_MESSAGES = {
-  /* --- Shared list copy -------------------------------------------------- */
-  "analytics.symbols.none": {
-    zh: "无",
-    en: "none",
-  },
-
-  /* --- Analytics: approximate Brinson caveats ---------------------------- */
-  "analytics.caveat.benchmarkWeights": {
-    zh: "基准（index）没有成分股权重：各持仓的 benchmarkWeight 用等权代理 1/参与分解的持仓数，现金段为 0。",
-    en: "The index has no constituent weights: each holding's benchmarkWeight uses the equal-weight proxy 1/(number of decomposed holdings), and the cash segment gets 0.",
-  },
-  "analytics.caveat.symbolLevel": {
-    zh: "没有行业分类，也不构造板块收益：分解停在个券级，所有持仓段的 benchmarkReturn 统一取基准指数区间收益。",
-    en: "No industry classification exists and no sector returns are constructed: the decomposition stops at the symbol level, and every holding segment's benchmarkReturn uses the index's window return.",
-  },
-  "analytics.caveat.snapshotWeights": {
-    zh: "组合权重取最新组合快照的权重（缺 weight 时用 marketValue / snapshot.nav），不是区间期初权重；快照越晚，权重漂移越可能进入 residual。",
-    en: "Portfolio weights come from the latest portfolio snapshot (marketValue / snapshot.nav when weight is absent), not the weights at the start of the window; the later the snapshot, the more weight drift can enter residual.",
-  },
-  "analytics.caveat.cashSleeve": {
-    zh: "现金单列为 CASH 段：组合可以持现金、基准满仓，因此 allocation 近似包含现金拖累。",
-    en: "Cash is reported as its own CASH segment: the portfolio may hold cash while the benchmark is fully invested, so allocation approximately includes the cash drag.",
-  },
-  "analytics.caveat.residual": {
-    zh: "residual = 净值区间收益 − (allocation + selection + interaction)；缺失权重或价格时为 null（部分分解不对账到净值）。",
-    en: "residual = NAV window return − (allocation + selection + interaction); it is null when a weight or price is missing (a partial decomposition is not reconciled to NAV).",
-  },
-
-  /* --- Analytics: attribution notes / warnings --------------------------- */
-  "analytics.attribution.shortNav": {
-    zh: "paper 账户 {accountId} 只有 {observations} 个日净值观测（< {min}），不足以计算区间归因；先补齐 paper_nav 再试。",
-    en: "Paper account {accountId} has only {observations} daily NAV observations (< {min}), which is not enough to compute window attribution; backfill paper_nav first.",
-  },
-  "analytics.attribution.emptyNav": {
-    zh: "净值序列为空，无法计算区间收益。",
-    en: "The NAV series is empty; the window return cannot be computed.",
-  },
-  "analytics.attribution.nonPositiveNav": {
-    zh: "净值序列的首/尾净值非正（{fromDate}: {fromNav}，{toDate}: {toNav}），无法计算区间收益。",
-    en: "The first/last NAV values are not positive ({fromDate}: {fromNav}, {toDate}: {toNav}); the window return cannot be computed.",
-  },
-  "analytics.attribution.snapshotFallback": {
-    zh: "未找到账户专属组合快照 {accountBook}，已回退到全局最新快照 {snapshot}（asOf {asOf}）；请确认该 book 属于此账户。",
-    en: "No account-specific portfolio snapshot {accountBook} was found; fell back to the newest global snapshot {snapshot} (asOf {asOf}); confirm that book belongs to this account.",
-  },
-  "analytics.attribution.noSnapshot": {
-    zh: "未找到组合快照（既无 {accountBook}，也无其他 book），无法获得持仓权重做归因。",
-    en: "No portfolio snapshot was found (neither {accountBook} nor any other book), so holdings weights for attribution are unavailable.",
-  },
-  "analytics.attribution.emptyPositions": {
-    zh: "组合快照 {snapshot}（asOf {asOf}）没有持仓；纯现金账户没有可归因的持仓收益。",
-    en: "Portfolio snapshot {snapshot} (asOf {asOf}) has no holdings; a cash-only account has no holding returns to attribute.",
-  },
-  "analytics.attribution.snapshotBeforeWindow": {
-    zh: "组合快照日期 {snapshotAsOf} 早于净值区间起点 {from}，持仓权重可能不代表区间内实际持仓。",
-    en: "Portfolio snapshot date {snapshotAsOf} is earlier than the NAV window start {from}; the holding weights may not represent the actual holdings in the window.",
-  },
-  "analytics.attribution.snapshotAfterWindow": {
-    zh: "组合快照日期 {snapshotAsOf} 晚于净值区间终点 {to}，使用最新快照权重做近似。",
-    en: "Portfolio snapshot date {snapshotAsOf} is later than the NAV window end {to}; the latest snapshot weights are used as an approximation.",
-  },
-  "analytics.attribution.benchmarkUnregistered": {
-    zh: "基准 {symbol} 未在 instruments 中注册，缺少基准日线，无法计算主动收益。",
-    en: "Benchmark {symbol} is not registered in instruments and has no benchmark daily bars; active return cannot be computed.",
-  },
-  "analytics.attribution.benchmarkNotIndex": {
-    zh: "基准 {symbol} 的资产类别是 {assetClass}（不是 index），只接受指数作为基准。",
-    en: "Benchmark {symbol} has asset class {assetClass} (not index); only indices are accepted as a benchmark.",
-  },
-  "analytics.attribution.benchmarkMissingCloses": {
-    zh: "基准 {symbol} 在 {from}..{to} 区间缺少可用日线收盘（起点或终点缺失），无法计算基准收益。",
-    en: "Benchmark {symbol} has no usable daily close in {from}..{to} (start or end missing); the benchmark return cannot be computed.",
-  },
-  "analytics.attribution.benchmarkStartClose": {
-    zh: "基准 {symbol} 起始收盘取 {date}（区间起点 {from} 当日或之前最近的交易日）。",
-    en: "Benchmark {symbol} start close uses {date} (the nearest trading day on or before window start {from}).",
-  },
-  "analytics.attribution.benchmarkEndClose": {
-    zh: "基准 {symbol} 结束收盘取 {date}（区间终点 {to} 当日或之前最近的交易日）。",
-    en: "Benchmark {symbol} end close uses {date} (the nearest trading day on or before window end {to}).",
-  },
-  "analytics.attribution.holdingStartClose": {
-    zh: "持仓 {symbol} 起始收盘取 {date}（区间起点 {from} 当日或之前最近的交易日）。",
-    en: "Holding {symbol} start close uses {date} (the nearest trading day on or before window start {from}).",
-  },
-  "analytics.attribution.holdingEndClose": {
-    zh: "持仓 {symbol} 结束收盘取 {date}（区间终点 {to} 当日或之前最近的交易日）。",
-    en: "Holding {symbol} end close uses {date} (the nearest trading day on or before window end {to}).",
-  },
-  "analytics.attribution.unknownWeights": {
-    zh: "持仓 {symbols} 缺少 weight/marketValue，权重未知，已从分解中剔除（不按 0 计）。",
-    en: "Holdings {symbols} have no weight/marketValue; their weights are unknown and they were excluded from the decomposition (not treated as 0).",
-  },
-  "analytics.attribution.missingPrices": {
-    zh: "持仓 {symbols} 在区间内缺少可用日线收盘，已从分解中剔除（不按 0 收益计）。",
-    en: "Holdings {symbols} have no usable daily close in the window and were excluded from the decomposition (not treated as a 0 return).",
-  },
-  "analytics.attribution.noPricedHoldings": {
-    zh: "组合快照 {snapshot} 的 {positions} 个持仓都无法同时定权与定价（缺权重：{unknownWeights}；缺价格：{missingPrices}），无法做归因。",
-    en: "None of the {positions} holdings in portfolio snapshot {snapshot} can be both weighted and priced (missing weights: {unknownWeights}; missing prices: {missingPrices}), so attribution cannot run.",
-  },
-  "analytics.attribution.cashWeightUnknown": {
-    zh: "组合快照 {snapshot}（asOf {asOf}）的 NAV 为 0，无法计算现金权重。",
-    en: "Portfolio snapshot {snapshot} (asOf {asOf}) has NAV 0, so the cash weight cannot be computed.",
-  },
-  "analytics.attribution.weightSumMismatch": {
-    zh: "组合权重合计（含现金）{totalWeight} ≠ 1；分解按原值计算，未归一化。",
-    en: "Total portfolio weight including cash is {totalWeight} ≠ 1; the decomposition uses the raw values and does not normalise.",
-  },
-  "analytics.attribution.partialDecomposition": {
-    zh: "只有 {priced}/{positions} 个持仓参与了分解：residual/consistent 置为 null，部分分解不对账到净值（不编造）。",
-    en: "Only {priced}/{positions} holdings took part in the decomposition: residual/consistent are null, and a partial decomposition is not reconciled to NAV (nothing is fabricated).",
-  },
-  "analytics.attribution.residualMismatch": {
-    zh: "分解合计 {effectTotal} 与主动收益 {activeReturn} 相差 {residual}（> {tolerance}）：持仓权重/价格与净值序列未对账成功。",
-    en: "The decomposition total {effectTotal} differs from the active return {activeReturn} by {residual} (> {tolerance}): the holding weights/prices did not reconcile with the NAV series.",
-  },
-  "analytics.attribution.note": {
-    zh: "近似 Brinson：个券级 + 基准等权代理，不是标准（行业）Brinson；口径与局限见 method.caveats 与 docs/subsystems/attribution-wiring.md。",
-    en: "Approximate Brinson: symbol-level with an equal-weight benchmark proxy, not standard (industry) Brinson; see method.caveats and docs/subsystems/attribution-wiring.md for the method and its limits.",
-  },
-
-  /* --- Analytics: Alpha decay -------------------------------------------- */
-  "analytics.alpha.shortNav": {
-    zh: "paper 账户 {accountId} 只有 {observations} 个日净值观测（< {min}），不足以计算滚动 Sharpe 与 Alpha 衰减。",
-    en: "Paper account {accountId} has only {observations} daily NAV observations (< {min}), which is not enough to compute the rolling Sharpe and Alpha decay.",
-  },
-  "analytics.alpha.emptyNav": {
-    zh: "净值序列为空，无法计算滚动 Sharpe。",
-    en: "The NAV series is empty; the rolling Sharpe cannot be computed.",
-  },
-  "analytics.alpha.badNav": {
-    zh: "净值序列包含非正/非有限净值（{date}: {nav}），无法计算日收益。",
-    en: "The NAV series contains a non-positive/non-finite value ({date}: {nav}); daily returns cannot be computed.",
-  },
-  "analytics.alpha.insufficientRolling": {
-    zh: "净值 {observations} 日不足以计算 {lookback} 日滚动 Sharpe（至少需要 {required} 日净值）。",
-    en: "{observations} days of NAV are not enough to compute a {lookback}-day rolling Sharpe (at least {required} NAV days are required).",
-  },
-  "analytics.alpha.shortSample": {
-    zh: "滚动 Sharpe 样本 {observations} < window {window}，按 ok 处理但不算证据（sufficient: false）。",
-    en: "The rolling Sharpe sample {observations} < window {window}; the result stays ok but is not evidence (sufficient: false).",
-  },
-
   /* --- Validation: data-quality declarations ----------------------------- */
   "validation.unknownProvider": {
     zh: '未知数据源 "{provider}"，无法确认 PIT 能力，按非 PIT 处理（fail-closed）。',
@@ -289,6 +138,10 @@ export const NOTE_MESSAGES = {
   "validation.datasourceNotPit": {
     zh: "数据来自接口层 {usedId}（前复权；除权后历史价格会被追溯重算），非 PIT。",
     en: "Data comes from interface-layer endpoint {usedId} (forward-adjusted; historical prices are recomputed after corporate actions), non-PIT.",
+  },
+  "validation.datasourceRawNotPit": {
+    zh: "数据来自接口层 {usedId}（不复权；除权可能产生价格跳变），非 PIT。",
+    en: "Data comes from interface-layer endpoint {usedId} (unadjusted; corporate actions can cause price gaps), non-PIT.",
   },
   "validation.datasourceDegraded": {
     zh: "主源 {primary} 不可用，接口层已降级到 {usedId}；本次结果按降级源标注。",
@@ -319,20 +172,6 @@ export const NOTE_MESSAGES = {
   "validation.asof.providerNotPit": {
     zh: 'DATA_PROVIDER="{source}" 本身声明非 PIT；as-of 判定只证明本库的摄入时间与快照覆盖，不改变上游供应商追溯重算的风险。',
     en: 'DATA_PROVIDER="{source}" itself declares non-PIT; the as-of verdict only proves this store\'s ingest times and snapshot coverage, and does not remove the risk of upstream retroactive recomputation.',
-  },
-
-  /* --- Portfolio derivation: as-of pricing evidence ---------------------- */
-  "portfolioDerive.noSnapshot": {
-    zh: "无 {asOf} 的 as-of 快照：无法证明当日数据覆盖，本次定价按非 PIT 处理（pricing=asof）。",
-    en: "No as-of snapshot for {asOf}: that day's data coverage cannot be proven, so this pricing run is non-PIT (pricing=asof).",
-  },
-  "portfolioDerive.uncoveredSymbols": {
-    zh: "as-of 快照 {asOf}（universeHash {universeHash}）未覆盖 {symbols}：这些标的的 PIT 覆盖无法由该快照证明。",
-    en: "The as-of snapshot {asOf} (universeHash {universeHash}) does not cover {symbols}; these symbols' PIT coverage cannot be proven by that snapshot.",
-  },
-  "portfolioDerive.lateIngested": {
-    zh: "窗口内有 {count} 根日线在 {asOf} 收盘后才摄入（ts 在窗口内但 ingestedAt 更晚），as-of 定价已将其排除；本次定价为非 PIT。",
-    en: "{count} daily bars in the window were ingested after the {asOf} close (ts inside the window but ingestedAt later); as-of pricing excluded them and this run is non-PIT.",
   },
 } as const satisfies Record<string, NoteMessageTemplate>;
 

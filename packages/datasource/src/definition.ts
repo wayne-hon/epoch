@@ -239,7 +239,7 @@ export interface EndpointDefinition extends EndpointDefinitionMeta {
   /** Map validated params to a request. Must be pure: called per execution. */
   buildRequest: (params: EndpointParams) => EndpointRequest;
   /** Read the transport body (default: `response.json()`). */
-  read?: (response: FetchResponseLike) => Promise<unknown>;
+  read?: (response: FetchResponseLike, params: EndpointParams) => Promise<unknown>;
   /** Map a raw body to the normalised shape `response` validates (default: identity). */
   parse?: (raw: unknown) => unknown;
   /** Record count reported by the probe (default: `countRows`). */
@@ -414,6 +414,8 @@ const ROW_KEYS = [
   "items",
   "records",
   "constituents",
+  "quotes",
+  "categories",
   "series",
   "data",
   "list",

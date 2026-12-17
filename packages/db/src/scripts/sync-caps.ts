@@ -77,16 +77,16 @@ async function main(): Promise<void> {
   const options = parseCli(process.argv.slice(2));
   const startedAt = Date.now();
 
-  registerBuiltinEndpoints();
-  const client = createDatasourceClient();
-  const run = await client.run("quote.all.cn", {}, { timeoutMs: options.timeoutMs });
-  const payload = run.data as { quotes?: unknown } | null;
-  const rows = (Array.isArray(payload?.quotes) ? payload.quotes : []).filter(
-    (row): row is Record<string, unknown> => typeof row === "object" && row !== null,
-  );
-
-  const handle = await createDatabase({ url: "sqlite://.data/epoch.sqlite", migrate: false });
+  const handle = await createDatabase({ migrate: false });
   try {
+    registerBuiltinEndpoints();
+    const client = createDatasourceClient();
+    const run = await client.run("quote.all.cn", {}, { timeoutMs: options.timeoutMs });
+    const payload = run.data as { quotes?: unknown } | null;
+    const rows = (Array.isArray(payload?.quotes) ? payload.quotes : []).filter(
+      (row): row is Record<string, unknown> => typeof row === "object" && row !== null,
+    );
+
     const existing = await handle.db
       .select({ symbol: instruments.symbol, shares: instruments.sharesOutstanding })
       .from(instruments);

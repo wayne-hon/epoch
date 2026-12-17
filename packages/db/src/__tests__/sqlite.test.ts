@@ -11,7 +11,7 @@ import { resolveSqliteTarget } from "../sqlite/driver";
 /**
  * Baseline migration and connection PRAGMA assertions.
  *
- * The domain tests (research/team/daily) prove the repositories; this file
+ * The domain tests (research/team) prove the repositories; this file
  * proves the infrastructure they sit on: the generated SQLite baseline creates
  * every table (including the hot `candles` table as `WITHOUT ROWID`), the
  * connection sets the PRAGMAs from docs/design/database.md, and the migration is
@@ -58,9 +58,20 @@ describe("sqlite baseline migration", () => {
         "agent_messages",
         "agent_presets",
         "agent_sessions",
+        "agent_workspaces",
+        "agent_memories",
+        "agent_files",
+        "knowledge_notes",
         "agent_usage_events",
         "auction_book_snapshots",
         "auction_prints",
+        "auction_subscriptions",
+        "auction_flows",
+        "system_plans",
+        "feed_trace",
+        "feed_subscriptions",
+        "feed_deliveries",
+        "short_plan_events",
         "audit_log",
         "candles",
         "daily_reviews",
@@ -105,13 +116,14 @@ describe("sqlite baseline migration", () => {
         sql`select name from sqlite_master where type = 'index' and name not like 'sqlite_%' order by name`,
       );
       const indexes = indexRows.map((row) => String(row[0]));
-      // 51 explicit `index()`/`uniqueIndex()` declarations + 6 from the paper
-      // tables (2 accounts, 1 nav, 3 fills) + 3 from `portfolio_snapshots`
-      // (unique day/book + asOf + created) + 3 inline UNIQUE constraints
-      // (`users.email`, `sessions.token`, `instruments.symbol`).
-      // One more than before the read model: its `latest_ts` index.
-      expect(indexes).toHaveLength(71);
+      // Include historical indexes so a future migration cannot silently drop them.
+      expect(indexes).toHaveLength(76);
       for (const index of [
+        "feed_deliveries_started",
+        "agent_files_session_name",
+        "knowledge_owner_updated",
+        "knowledge_owner_claim",
+        "agent_memory_session_note",
         "agent_usage_events_created_idx",
         "agent_usage_events_run_idx",
         "agent_usage_events_session_idx",

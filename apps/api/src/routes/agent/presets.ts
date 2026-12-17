@@ -58,6 +58,7 @@ const toolsRoute = createRoute({
             name: z.string(),
             label: z.string(),
             labelZh: z.string(),
+            optIn: z.boolean(),
             description: z.string(),
             descriptionZh: z.string(),
             parameters: z.unknown(),
@@ -66,6 +67,7 @@ const toolsRoute = createRoute({
         ),
         skills: z.array(
           z.object({
+            prompt: z.string(),
             id: z.string(),
             name: z.string(),
             nameEn: z.string(),
@@ -152,7 +154,7 @@ function toPresetDto(row: {
     skills: row.skills ?? [],
     mcpServers: row.mcpServers ?? [],
     toolDefaults: row.toolDefaults ?? {},
-    builtin: false,
+    builtin: "builtin" in row && row.builtin === true,
   };
 }
 

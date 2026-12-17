@@ -17,18 +17,10 @@ interface Section {
  * the about page cannot drift from what the feature actually is.
  */
 const SECTIONS: readonly Section[] = [
-  { href: "/markets", title: "markets.title", description: "markets.subtitle" },
-  { href: "/cockpit", title: "cockpit.title", description: "cockpit.subtitle" },
-  { href: "/research", title: "research.title", description: "research.subtitle" },
-  { href: "/validation", title: "validation.title", description: "validation.subtitle" },
-  { href: "/team", title: "team.title", description: "team.subtitle" },
+  { href: "/", title: "nav.group.market", description: "markets.subtitle" },
+  { href: "/watchlist", title: "nav.watchlist", description: "watchlist.subtitle" },
   { href: "/ledger", title: "ledger.title", description: "ledger.subtitle" },
-  { href: "/paper", title: "paper.title", description: "paper.subtitle" },
-  { href: "/risk", title: "risk.title", description: "risk.subtitle" },
-  { href: "/analytics", title: "analytics.title", description: "analytics.subtitle" },
-  { href: "/daily", title: "daily.title", description: "daily.subtitle" },
   { href: "/agent", title: "agent.title", description: "agent.subtitle" },
-  { href: "/workbench", title: "workbench.title", description: "workbench.subtitle" },
   { href: "/system/sources", title: "sources.title", description: "sources.subtitle" },
   { href: "/system/config", title: "system.config.title", description: "system.config.subtitle" },
 ];

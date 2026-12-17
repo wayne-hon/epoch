@@ -4,12 +4,24 @@ import {
   type AgentMessage,
   AgentMessageSchema,
   type AgentTool,
+  type AssistantMessage,
+  type LiveToolRun,
+  reduceLiveTools,
 } from "@epoch/agent";
+import {
+  collaborationName,
+  defaultRoster,
+  NO_TOOLS,
+  rosterSchema,
+} from "@epoch/agent/capabilities";
 import { DEMO_UNIVERSE } from "@epoch/core";
 import type { AgentSessionRecord } from "@epoch/db";
 import {
   appendAgentMessage,
   appendUsageEvent,
+  archivedResearch,
+  branchSession,
+  changeWorkspace,
   countToolUsage,
   createAgentPreset,
   createAgentSession,
@@ -20,11 +32,14 @@ import {
   listAgentMessages,
   listAgentSessions,
   listUsageEvents,
-  recordAgentCompaction,
+  listWorkspaces,
+  patchSession,
   replaceAgentMessages,
+  saveWorkspaceFile,
   sumUsage,
   touchAgentSession,
   updateAgentPreset,
+  workspaceFiles,
 } from "@epoch/db";
 import type { Logger } from "pino";
 import { z } from "zod";
@@ -36,16 +51,18 @@ import {
   TokenBudget,
   tokensUsedFromMessages,
 } from "./budget";
+import { type ResearchContext, researchCapabilities } from "./capabilities";
+import { compactionPolicy, compression } from "./compression";
 import {
   AVAILABLE_MCP_SERVERS,
   applyToolDefaults,
   BUILTIN_MCP_SERVERS,
   BUILTIN_SKILLS,
-  BUILTIN_TOOL_NAMES,
   knownMcpServerIds,
   knownSkillIds,
   listPresetViews,
   resolveAgentPreset,
+  safeDefaults,
   skillPromptFor,
   toolsForPreset,
 } from "./presets";
@@ -64,6 +81,7 @@ import {
   type TeamRunResult,
   TeamRunService,
 } from "./team";
+import { type Collaboration, collaborationTool } from "./team/collaboration";
 import { createEpochTools } from "./tools";
 import {
   type AgentUsageReport,
@@ -147,6 +165,11 @@ interface SessionUsageEntry {
 }
 
 export interface AgentSessionView {
+  enabledTools: string[];
+  workspaceId: string | null;
+  effort: AgentSessionRecord["effort"];
+  parentId: string | null;
+  archived: boolean;
   id: string;
   title: string;
   model: string;
@@ -174,11 +197,15 @@ export type AgentStreamListener = (event: AgentStreamEvent) => void | Promise<vo
 export interface AgentSessionSnapshot {
   session: AgentSessionView;
   messages: AgentMessage[];
+  streaming?: AssistantMessage;
+  liveRuns: Record<string, LiveToolRun>;
   /** Sequence of the last event reflected in the snapshot; later events are > seq. */
   seq: number;
 }
 
 interface Runtime {
+  nextTrigger?: string;
+  execution?: { runId: string; start: number; mode: string; trigger: string };
   session: AgentSessionRecord;
   agent: Agent;
   /** Per-session token spend guard, kept alongside the runtime. */
@@ -186,6 +213,7 @@ interface Runtime {
   subscribers: Set<AgentStreamListener>;
   /** Monotonic event counter. Reset when the runtime is evicted and reloaded. */
   eventSeq: number;
+  liveRuns: Record<string, LiveToolRun>;
   /**
    * True once `agent_end` was received for the current run. The agent keeps
    * `isStreaming` true until its `run()` finally block, so a snapshot taken
@@ -303,7 +331,12 @@ export class AgentService {
   }
 
   async createSession(
-    input: { userId?: string | null; title?: string; presetId?: string | null } = {},
+    input: {
+      userId?: string | null;
+      title?: string;
+      presetId?: string | null;
+      workspaceId?: string | null;
+    } = {},
   ) {
     const userId = input.userId ?? null;
     const requested = input.presetId ?? null;
@@ -316,10 +349,12 @@ export class AgentService {
       presetId = preset.id;
       presetView = preset;
     }
+    await this.checkFolder(userId, input.workspaceId);
     const session = await createAgentSession(this.db, {
+      workspaceId: input.workspaceId,
       userId,
       title: input.title,
-      model: presetView?.model ?? this.provider.model.id,
+      model: presetView?.model?.trim() || this.provider.model.id,
       provider: this.provider.model.provider,
       presetId,
     });
@@ -329,8 +364,89 @@ export class AgentService {
     return session;
   }
 
+  folders(userId: string | null) {
+    return listWorkspaces(this.db, userId);
+  }
+  private async checkFolder(userId: string | null, id?: string | null) {
+    if (id && !(await this.folders(userId)).some((folder) => folder.id === id))
+      throw new HttpError(404, "NOT_FOUND", "Workspace not found");
+  }
+  async folder(userId: string | null, command: import("@epoch/agent/workspace").FolderCommand) {
+    const result = await changeWorkspace(this.db, userId, command);
+    if (!result)
+      throw new HttpError(409, "WORKSPACE_UNAVAILABLE", "Workspace not found or not empty");
+    return result;
+  }
+  get models() {
+    const { AGENT_MODEL, AGENT_FAST_MODEL, AGENT_DEEP_MODEL } = this.routing.env;
+    return [
+      ...new Set(
+        [AGENT_MODEL, AGENT_FAST_MODEL, AGENT_DEEP_MODEL].filter((id): id is string => !!id),
+      ),
+    ];
+  }
+
+  private readonly changing = new Set<string>();
+  async files(id: string, userId: string | null) {
+    await this.requireSession(id, userId);
+    return [...(await workspaceFiles(this.db, id)), ...(await archivedResearch(this.db, id))];
+  }
+
+  async manage(
+    id: string,
+    userId: string | null,
+    command: import("@epoch/agent/workspace").WorkspaceCommand,
+  ) {
+    const session = await this.requireSession(id, userId);
+    if (command.action === "delete") {
+      if (command.confirm !== id)
+        throw new HttpError(400, "INVALID_CONFIRMATION", "Confirm session id");
+      if (
+        this.changing.has(id) ||
+        this.loading.has(id) ||
+        this.runtimes.get(id)?.agent.state.isStreaming
+      )
+        throw new HttpError(409, "AGENT_BUSY", "Session busy");
+      this.changing.add(id);
+      try {
+        await this.deleteSession(id, userId);
+        return null;
+      } finally {
+        this.changing.delete(id);
+      }
+    }
+    const runtime = await this.ensureRuntime(session);
+    if (this.changing.has(id) || runtime.agent.state.isStreaming)
+      throw new HttpError(409, "AGENT_BUSY", "Session busy");
+    this.changing.add(id);
+    try {
+      const current = runtime.session;
+      if (command.action === "branch") return await branchSession(this.db, current);
+      if (command.action === "model" && !this.models.includes(command.model))
+        throw new HttpError(400, "INVALID_MODEL", "Model unavailable");
+      if (command.action === "move") await this.checkFolder(userId, command.workspaceId);
+      if (command.action === "effort" && this.provider.kind === "mock" && command.effort !== "auto")
+        throw new HttpError(400, "INVALID_MODEL", "Demo model does not support reasoning effort");
+      const patch =
+        command.action === "move"
+          ? { workspaceId: command.workspaceId }
+          : command.action === "effort"
+            ? { effort: command.effort }
+            : command.action === "rename"
+              ? { title: command.title }
+              : command.action === "model"
+                ? { model: command.model, effort: "auto" as const }
+                : { archived: command.archived };
+      runtime.session = await patchSession(this.db, id, patch);
+      if (command.action === "model" || command.action === "effort")
+        runtime.agent.selectModel(runtime.session.model, runtime.session.effort);
+      return runtime.session;
+    } finally {
+      this.changing.delete(id);
+    }
+  }
+
   async listSessions(userId: string | null) {
-    if (!userId) return [];
     return listAgentSessions(this.db, userId);
   }
 
@@ -352,12 +468,8 @@ export class AgentService {
     },
   ) {
     if (!userId) throw new HttpError(401, "UNAUTHORIZED", "Sign in to create presets");
-    const unknown = (input.tools ?? []).filter(
-      (name) => !BUILTIN_TOOL_NAMES.includes(name as (typeof BUILTIN_TOOL_NAMES)[number]),
-    );
-    if (unknown.length > 0) {
-      throw new HttpError(400, "INVALID_TOOL", `Unknown tools: ${unknown.join(", ")}`);
-    }
+    await this.validateDefaults(userId, input.toolDefaults);
+    this.validateTools(input.tools);
     const unknownSkills = (input.skills ?? []).filter((id) => !knownSkillIds().includes(id));
     if (unknownSkills.length > 0) {
       throw new HttpError(400, "INVALID_SKILL", `Unknown skills: ${unknownSkills.join(", ")}`);
@@ -384,6 +496,8 @@ export class AgentService {
     },
   ) {
     if (!userId) throw new HttpError(401, "UNAUTHORIZED", "Sign in to edit presets");
+    await this.validateDefaults(userId, patch.toolDefaults);
+    this.validateTools(patch.tools);
     const unknownSkills = (patch.skills ?? []).filter(
       (skillId) => !knownSkillIds().includes(skillId),
     );
@@ -396,6 +510,18 @@ export class AgentService {
     if (unknownMcp.length > 0) {
       throw new HttpError(400, "INVALID_MCP", `Unknown MCP servers: ${unknownMcp.join(", ")}`);
     }
+    const base = builtinPreset(id);
+    if (base) {
+      const key = overrideId(userId, id);
+      const { builtin: _, id: original, ...defaults } = base;
+      await this.db
+        .insert(presetSchema.agentPresets)
+        .values({ ...defaults, id: key, userId })
+        .onConflictDoNothing();
+      const saved = await updateAgentPreset(this.db, key, userId, patch);
+      if (!saved) throw new HttpError(404, "NOT_FOUND", "Preset not found");
+      return { ...saved, id: original, builtin: true };
+    }
     const row = await updateAgentPreset(this.db, id, userId, patch);
     if (row === null) throw new HttpError(404, "NOT_FOUND", "Preset not found");
     return row;
@@ -407,21 +533,103 @@ export class AgentService {
     if (!removed) throw new HttpError(404, "NOT_FOUND", "Preset not found");
   }
 
-  /** Catalogs for the preset editor: tools, SKILL modules and MCP tool groups. */
+  private tools(context?: ResearchContext, collaboration?: Collaboration) {
+    return [
+      ...createEpochTools({ db: this.db, cache: this.cache }).map((tool) => ({
+        ...tool,
+        optIn: false,
+      })),
+      ...researchCapabilities(this.db, context),
+      collaborationTool(collaboration),
+    ];
+  }
+
+  private async validateDefaults(
+    userId: string,
+    defaults?: Record<string, Record<string, unknown>>,
+  ) {
+    if (!defaults) return;
+    const tools = this.tools();
+    for (const [name, args] of Object.entries(defaults)) {
+      if (name === collaborationName) {
+        const config = rosterSchema.safeParse(args);
+        if (!config.success)
+          throw new HttpError(
+            400,
+            "INVALID_TEAM",
+            "Expected 2–4 members with distinct responsibilities",
+          );
+        const allowed = new Set((await listPresetViews(this.db, userId)).map((p) => p.id));
+        if (config.data.members.some((member) => !allowed.has(member.presetId)))
+          throw new HttpError(400, "INVALID_TEAM", "Unknown member mode");
+        continue;
+      }
+      if (name === "$skills") {
+        for (const [key, value] of Object.entries(args))
+          if (
+            !knownSkillIds().includes(key) ||
+            typeof value !== "string" ||
+            !value.trim() ||
+            value.length > 8000
+          )
+            throw new HttpError(400, "INVALID_SKILL", "Invalid skill body");
+        continue;
+      }
+      if (
+        name !== "compact_context" &&
+        Object.keys(safeDefaults(name, args)).length !== Object.keys(args).length
+      )
+        throw new HttpError(400, "INVALID_TOOL", `Explicit arguments required for ${name}`);
+      const spec =
+        name === "compact_context" ? compression : tools.find((t) => t.name === name)?.parameters;
+      if (!spec) throw new HttpError(400, "INVALID_TOOL", "Unknown tool");
+      if (spec instanceof z.ZodObject) {
+        const shape: Record<string, z.ZodType> = spec.shape;
+        for (const [key, value] of Object.entries(args)) {
+          if (!Object.hasOwn(shape, key) || !shape[key]?.safeParse(value).success)
+            throw new HttpError(400, "INVALID_TOOL", `${name}.${key}`);
+        }
+      }
+    }
+  }
+  private validateTools(names?: string[]) {
+    if (!names || (names.length === 1 && names[0] === NO_TOOLS)) return;
+    const known = new Set(this.tools().map((tool) => tool.name));
+    const unknown = names.filter((name) => !known.has(name));
+    if (unknown.length)
+      throw new HttpError(400, "INVALID_TOOL", `Unknown tools: ${unknown.join(", ")}`);
+  }
+
   async toolCatalog() {
     const usage = await countToolUsage(this.db);
     return {
-      tools: createEpochTools({ db: this.db, cache: this.cache }).map((tool) => ({
+      tools: this.tools().map((tool) => ({
+        optIn: tool.optIn,
         name: tool.name,
         label: tool.label,
         labelZh: tool.labelZh ?? tool.label,
         description: tool.description,
         descriptionZh: tool.descriptionZh ?? tool.description,
-        parameters: z.toJSONSchema(tool.parameters),
+        parameters: (() => {
+          if (tool.name === collaborationName) return z.toJSONSchema(rosterSchema, { io: "input" });
+          const input = z.toJSONSchema(
+            tool.name === "compact_context" ? compression : tool.parameters,
+            { io: "input" },
+          );
+          if (tool.name === "compact_context" || !input.properties) return input;
+          return {
+            ...input,
+            properties: safeDefaults(tool.name, input.properties),
+            required: input.required?.filter((key) =>
+              Object.hasOwn(safeDefaults(tool.name, input.properties ?? {}), key),
+            ),
+          };
+        })(),
         usage: usage[tool.name] ?? 0,
       })),
       skills: BUILTIN_SKILLS.map((skill) => ({
         id: skill.id,
+        prompt: skill.prompt,
         name: skill.name,
         nameEn: skill.nameEn,
         description: skill.description,
@@ -517,6 +725,13 @@ export class AgentService {
   private async usageForSession(session: AgentSessionRecord): Promise<SessionUsageEntry> {
     const messages = await listAgentMessages(this.db, session.id);
     const replay = replayMessageUsage(messages);
+    const ledger = await sumUsage(this.db, { sessionId: session.id });
+    if (ledger.total > replay.used) {
+      replay.real = ledger.real;
+      replay.estimatedTokens = ledger.estimated;
+      replay.estimated = ledger.estimated > 0;
+      replay.used = ledger.total;
+    }
     return {
       session: {
         id: session.id,
@@ -542,9 +757,11 @@ export class AgentService {
     text: string,
     mode: PromptMode,
     userId: string | null,
+    trigger?: string,
   ): Promise<{ accepted: true; mode: PromptMode }> {
     const session = await this.requireSession(sessionId, userId);
     const runtime = await this.ensureRuntime(session);
+    this.assertWritable(runtime);
     // Spend guard: reject before accepting work, so a budget-exhausted session
     // does not half-start a run (or queue a steer onto a refused conversation).
     runtime.budget.assertAvailable();
@@ -558,13 +775,14 @@ export class AgentService {
           "The agent is already running. Send a steering message or wait.",
         );
       }
+      runtime.nextTrigger = trigger;
       void runtime.agent.prompt(text).catch((error: unknown) => {
         this.logger.error({ error, sessionId }, "agent run failed");
       });
       return { accepted: true, mode };
     }
 
-    if (!running) {
+    if (!this.isRunning(runtime) || runtime.agent.signal?.aborted) {
       throw new HttpError(409, "AGENT_IDLE", "The agent is not running; send a prompt instead.");
     }
 
@@ -581,6 +799,33 @@ export class AgentService {
     await runtime.agent.waitForIdle();
   }
 
+  private assertWritable(runtime: Runtime) {
+    if (runtime.session.archived || this.changing.has(runtime.session.id))
+      throw new HttpError(
+        409,
+        "AGENT_BUSY",
+        "Restore the session or wait for the current operation",
+      );
+  }
+
+  async rollover(sessionId: string, userId: string, summary: string) {
+    const session = await this.requireSession(sessionId, userId);
+    const runtime = await this.ensureRuntime(session);
+    this.assertWritable(runtime);
+    runtime.budget.assertAvailable();
+    if (
+      session.presetId !== "dragon" ||
+      !runtime.agent.state.tools.some((t) => t.name === "compact_context")
+    )
+      throw new HttpError(403, "TOOL_DISABLED", "请先启用短线擒龙的上下文压缩工具");
+    this.changing.add(sessionId);
+    try {
+      await runtime.agent.rollover(summary);
+    } finally {
+      this.changing.delete(sessionId);
+    }
+  }
+
   async compact(
     sessionId: string,
     userId: string | null,
@@ -590,7 +835,13 @@ export class AgentService {
     if (runtime.agent.state.isStreaming) {
       throw new HttpError(409, "AGENT_BUSY", "Cannot compact while the agent is running");
     }
-    const checkpoint = await runtime.agent.compact("manual");
+    this.assertWritable(runtime);
+    if (!runtime.agent.state.tools.some((tool) => tool.name === "compact_context"))
+      throw new HttpError(403, "TOOL_DISABLED", "Compaction is disabled");
+    this.changing.add(sessionId);
+    const checkpoint = await runtime.agent
+      .compact("manual")
+      .finally(() => this.changing.delete(sessionId));
     if (!checkpoint) return null;
     return {
       summary: checkpoint.summary,
@@ -640,6 +891,8 @@ export class AgentService {
       snapshot: {
         session: this.toView(runtime),
         messages: [...runtime.agent.state.messages],
+        streaming: runtime.agent.state.streamingMessage,
+        liveRuns: runtime.liveRuns,
         seq: runtime.eventSeq,
       },
       unsubscribe: () => runtime.subscribers.delete(listener),
@@ -654,7 +907,7 @@ export class AgentService {
   private async requireSession(sessionId: string, userId: string | null) {
     const session = await findAgentSession(this.db, sessionId);
     if (!session) throw new HttpError(404, "NOT_FOUND", "Agent session not found");
-    if (session.userId && session.userId !== userId) {
+    if (session.userId !== userId) {
       throw new HttpError(403, "FORBIDDEN", "You do not have access to this session");
     }
     return session;
@@ -707,37 +960,121 @@ export class AgentService {
       await replaceAgentMessages(this.db, session.id, messages);
     }
 
-    const sessionModel =
-      preset.model !== undefined && preset.model !== null && preset.model.length > 0
-        ? { ...this.provider.model, id: preset.model }
-        : this.provider.model;
-    const agent = new Agent({
-      id: session.id,
-      systemPrompt,
-      model: sessionModel,
-      tools: applyToolDefaults(
-        toolsForPreset(createEpochTools({ db: this.db, cache: this.cache }), preset),
-        preset.toolDefaults ?? {},
-      ) as AgentTool[],
-      messages,
-      streamFn: this.provider.streamFn,
-      summarize: this.provider.summarize,
-      maxTurns: this.maxTurns,
-      autoCompact: this.autoCompact,
-      compaction: { keepRecentTokens: 16_000, reserveTokens: 4_096 },
-      beforeToolCall: ({ toolCall }) => {
-        this.logger.debug({ sessionId: session.id, tool: toolCall.name }, "agent tool call");
-        return undefined;
-      },
-    });
-
+    const sessionModel = { ...this.provider.model, id: session.model, effort: session.effort };
     // A budget created at session creation wins (it also covers estimated
     // spend). After an API restart the map is empty, so reconstruct the real
     // usage persisted on assistant messages instead of starting from zero.
     const budget =
       this.budgets.get(session.id) ??
-      new TokenBudget(this.tokenBudgetLimit, tokensUsedFromMessages(messages));
+      new TokenBudget(
+        this.tokenBudgetLimit,
+        Math.max(
+          tokensUsedFromMessages(messages),
+          (await sumUsage(this.db, { sessionId: session.id })).total,
+        ),
+      );
     this.budgets.set(session.id, budget);
+
+    const agent: Agent = new Agent({
+      id: session.id,
+      systemPrompt,
+      model: sessionModel,
+      tools: applyToolDefaults(
+        toolsForPreset(
+          this.tools(
+            {
+              userId: session.userId ?? null,
+              compact: () => agent.requestCompaction(),
+              save: (name, content) => saveWorkspaceFile(this.db, session.id, name, content),
+              prompt: () =>
+                agent.state.messages.findLast((message) => message.role === "user")?.content ?? "",
+              review: (question, signal) => {
+                budget.assertAvailable();
+                signal?.throwIfAborted();
+                return this.teamRuns.run(
+                  { question },
+                  {
+                    signal,
+                    beforeRole: () => budget.assertAvailable(),
+                    charge: (tokens, estimated) => budget.charge(tokens, { estimated }),
+                  },
+                );
+              },
+            },
+            {
+              leader: preset.name,
+              roster: rosterSchema.parse(preset.toolDefaults?.[collaborationName] ?? defaultRoster),
+              request: () => agent.state.messages.findLast((m) => m.role === "user"),
+              presets: () => listPresetViews(this.db, session.userId ?? null),
+              tools: createEpochTools({ db: this.db, cache: this.cache }) as AgentTool[],
+              model: () => agent.state.model,
+              streamFn: (request) => {
+                budget.assertAvailable();
+                return this.provider.streamFn(request);
+              },
+              charge: async (model, tokens, estimated, index) => {
+                budget.charge(tokens, { estimated });
+                await appendUsageEvent(this.db, {
+                  sessionId: session.id,
+                  role: "assistant",
+                  model,
+                  tokens,
+                  estimated,
+                  task: `team.member.${index + 1}`,
+                }).catch((error) => this.logger.warn({ error }, "Member usage unavailable"));
+              },
+            },
+          ),
+          preset,
+        ),
+        preset.toolDefaults ?? {},
+      ) as AgentTool[],
+      messages,
+      // One accepted prompt can trigger many model calls via tools and follow-ups.
+      streamFn: (request) => {
+        budget.assertAvailable();
+        return this.provider.streamFn(request);
+      },
+      summarize: (context, signal) => {
+        budget.assertAvailable();
+        return this.provider.summarize(context, signal);
+      },
+      maxTurns: this.maxTurns,
+      autoCompact:
+        this.autoCompact &&
+        toolsForPreset(this.tools(), preset).some((t) => t.name === "compact_context"),
+      compaction: compactionPolicy(
+        preset.toolDefaults?.compact_context,
+        sessionModel.contextWindow,
+      ),
+      beforeToolCall: ({ toolCall }) => {
+        const trigger = this.runtimes.get(session.id)?.execution?.trigger;
+        if (
+          trigger &&
+          trigger !== "agent" &&
+          [
+            "short_term_ledger",
+            "research_memory",
+            "save_report",
+            "propose_finding",
+            "compact_context",
+            "team_collaborate",
+            "team_review",
+          ].includes(toolCall.name)
+        )
+          return {
+            block: true,
+            reason: "Scheduled research cannot inherit interactive authorizations.",
+          };
+        if (trigger === "auction.analysis" && toolCall.name === "scan_opening_auction")
+          return {
+            block: true,
+            reason: "Use the supplied opening evidence; do not re-fetch the market.",
+          };
+        this.logger.debug({ sessionId: session.id, tool: toolCall.name }, "agent tool call");
+        return undefined;
+      },
+    });
 
     const runtime: Runtime = {
       session,
@@ -745,6 +1082,7 @@ export class AgentService {
       budget,
       subscribers: new Set(),
       eventSeq: 0,
+      liveRuns: {},
       endSeen: false,
     };
 
@@ -755,9 +1093,13 @@ export class AgentService {
       // still waits for persistence, so a subscriber that sees `agent_end`
       // knows every earlier `message_end` was written first.
       runtime.eventSeq += 1;
+      runtime.liveRuns = reduceLiveTools(runtime.liveRuns, event);
+      // Subscribers added during persistence already have this event in their snapshot.
+      const recipients = [...runtime.subscribers];
       const envelope: AgentStreamEvent = { seq: runtime.eventSeq, event };
       await this.handleEvent(runtime, event);
-      for (const subscriber of [...runtime.subscribers]) {
+      for (const subscriber of recipients) {
+        if (!runtime.subscribers.has(subscriber)) continue;
         try {
           await subscriber(envelope);
         } catch (error) {
@@ -780,6 +1122,14 @@ export class AgentService {
     switch (event.type) {
       case "agent_start": {
         runtime.endSeen = false;
+        runtime.execution = {
+          runId: crypto.randomUUID(),
+          start: Date.now(),
+          mode: runtime.session.presetId ?? "standard",
+          trigger: runtime.nextTrigger ?? "agent",
+        };
+        delete runtime.nextTrigger;
+        await this.recordExecution(runtime, "running");
         break;
       }
       case "message_end": {
@@ -795,9 +1145,7 @@ export class AgentService {
         break;
       }
       case "compaction_end": {
-        await replaceAgentMessages(this.db, runtime.session.id, event.messages);
-        await recordAgentCompaction(this.db, {
-          sessionId: runtime.session.id,
+        await replaceAgentMessages(this.db, runtime.session.id, event.messages, {
           summary: event.summary,
           tokensBefore: event.tokensBefore,
           messagesSummarized: event.messagesSummarized,
@@ -806,10 +1154,53 @@ export class AgentService {
       }
       case "agent_end": {
         runtime.endSeen = true;
+        const last = event.messages.findLast((m) => m.role === "assistant");
+        await this.recordExecution(
+          runtime,
+          !last || last.stopReason === "error"
+            ? "failed"
+            : last.stopReason === "aborted"
+              ? "aborted"
+              : "ok",
+        );
+        delete runtime.execution;
         runtime.session.updatedAt = new Date().toISOString();
         await touchAgentSession(this.db, runtime.session.id);
         break;
       }
+    }
+  }
+
+  private async recordExecution(runtime: Runtime, status: string) {
+    const run = runtime.execution;
+    if (!run) return;
+    try {
+      const { schema, appendAudit } = await import("@epoch/db");
+      const { eq, and } = await import("drizzle-orm");
+      const auto = schema.agentAutomations;
+      const where = and(
+        eq(auto.id, run.trigger),
+        eq(auto.lastSessionId, runtime.session.id),
+        eq(auto.lastStatus, "running"),
+      );
+      if (status !== "running" && run.trigger !== "agent") {
+        await this.db
+          .update(auto)
+          .set({
+            lastStatus: status === "ok" ? "completed" : "failed",
+            lastError: status === "ok" ? null : status,
+          })
+          .where(where);
+      }
+      await appendAudit(this.db, {
+        actorId: runtime.session.userId ?? null,
+        entity: "agent.execution",
+        entityId: run.runId,
+        action: `agent.${status}`,
+        payload: { ...run, duration: status === "running" ? null : Date.now() - run.start },
+      });
+    } catch (error) {
+      this.logger.warn({ error }, "execution event unavailable");
     }
   }
 
@@ -883,9 +1274,14 @@ export class AgentService {
     return {
       id: runtime.session.id,
       title: runtime.session.title,
+      workspaceId: runtime.session.workspaceId,
+      effort: runtime.session.effort,
+      archived: runtime.session.archived,
+      parentId: runtime.session.parentId,
       model: runtime.session.model,
       provider: runtime.session.provider,
       presetId: runtime.session.presetId ?? null,
+      enabledTools: runtime.agent.state.tools.map((tool) => tool.name),
       createdAt: runtime.session.createdAt,
       updatedAt: runtime.session.updatedAt,
       running: this.isRunning(runtime),
@@ -897,7 +1293,9 @@ export class AgentService {
   private evictIfNeeded(): void {
     if (this.runtimes.size < this.maxRuntimes) return;
     for (const [id, runtime] of this.runtimes) {
-      if (runtime.agent.state.isStreaming) continue;
+      // An idle SSE client must stay attached to the same runtime on its next prompt.
+      if (runtime.agent.state.isStreaming || runtime.subscribers.size > 0 || this.changing.has(id))
+        continue;
       runtime.agent.abort();
       this.runtimes.delete(id);
       this.pruneBudgets();
@@ -938,3 +1336,6 @@ function usageTotals(sessions: readonly SessionUsageEntry[]): AgentUsageTotals {
     estimatedTokens: sessions.reduce((sum, entry) => sum + entry.estimatedTokens, 0),
   };
 }
+
+import { schema as presetSchema } from "@epoch/db";
+import { builtinPreset, overrideId } from "./presets";

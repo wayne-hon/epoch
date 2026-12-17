@@ -171,7 +171,7 @@ function announcementsPayload(total = 6) {
 describe("getInstrumentProfile", () => {
   it("assembles every block from the fake interface client and the in-memory database", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => QUOTE_PAYLOAD,
+      "quote.snapshot.cn": () => QUOTE_PAYLOAD,
       "cn.equity.announcements": () => announcementsPayload(),
     });
 
@@ -234,12 +234,13 @@ describe("getInstrumentProfile", () => {
       page: 1,
       ...announcementWindow(NOW_MS),
     });
-    expect(client.calls.map((call) => call.id)).toContain("cn.quote.sina");
+    expect(client.calls.filter((call) => call.id === "quote.snapshot.cn")).toHaveLength(1);
+    expect(client.calls.some((call) => call.id === "cn.equity.quote_biying")).toBe(false);
   });
 
   it("degrades only the quote block when the upstream quote fails", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () =>
+      "quote.snapshot.cn": () =>
         new DatasourceError("http_error", "sina answered 502", { httpStatus: 502 }),
       "cn.equity.announcements": () => announcementsPayload(),
     });
@@ -265,7 +266,7 @@ describe("getInstrumentProfile", () => {
 
   it("degrades announcements with a note when no CNINFO orgId can be derived", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => ({ ...QUOTE_PAYLOAD, symbol: "AAPL" }),
+      "quote.snapshot.cn": () => ({ ...QUOTE_PAYLOAD, symbol: "AAPL" }),
       "cn.equity.announcements": () => {
         throw new Error("announcements must not be called without an orgId");
       },
@@ -288,7 +289,7 @@ describe("getInstrumentProfile", () => {
 
   it("falls back cleanly with no stored history and no shares outstanding", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => ({ ...QUOTE_PAYLOAD, symbol: "300999.SZ", price: 12.34 }),
+      "quote.snapshot.cn": () => ({ ...QUOTE_PAYLOAD, symbol: "300999.SZ", price: 12.34 }),
       "cn.equity.announcements": () => ({ total: 0, announcements: [] }),
     });
 
@@ -312,8 +313,8 @@ describe("getInstrumentProfile", () => {
   it("builds an ad-hoc profile for a valid but untracked code", async () => {
     // 全市场覆盖：`instruments` 只有几百只，但任意合法 A 股代码都要能打开页面。
     const client = createFakeClient({
-      "cn.quote.sina": () => QUOTE_PAYLOAD,
-      "cn.equity.quote_biying": () => ({
+      "quote.snapshot.cn": () => ({
+        ...QUOTE_PAYLOAD,
         symbol: "000536.SZ",
         price: 4.37,
         pe: 18.2,
@@ -359,7 +360,7 @@ describe("getInstrumentProfile", () => {
 describe("GET /api/v1/instruments/{symbol}/profile", () => {
   it("serves the aggregated profile over HTTP", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => QUOTE_PAYLOAD,
+      "quote.snapshot.cn": () => QUOTE_PAYLOAD,
       "cn.equity.announcements": () => announcementsPayload(),
     });
     configureInstrumentProfileClient(client);
@@ -387,9 +388,9 @@ describe("GET /api/v1/instruments/{symbol}/profile", () => {
 
   it("serves the vendor valuation fields over HTTP", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => QUOTE_PAYLOAD,
       "cn.equity.announcements": () => announcementsPayload(),
-      "cn.equity.quote_biying": () => ({
+      "quote.snapshot.cn": () => ({
+        ...QUOTE_PAYLOAD,
         pe: 22,
         pb: 6.97,
         turnoverRate: 0.0046,
@@ -419,7 +420,7 @@ describe("GET /api/v1/instruments/{symbol}/profile", () => {
 
   it("returns 200 with a degraded block instead of a 500", async () => {
     const client = createFakeClient({
-      "cn.quote.sina": () => new DatasourceError("timeout", "sina did not answer in time"),
+      "quote.snapshot.cn": () => new DatasourceError("timeout", "snapshot timed out"),
       "cn.equity.announcements": () => announcementsPayload(),
     });
     configureInstrumentProfileClient(client);

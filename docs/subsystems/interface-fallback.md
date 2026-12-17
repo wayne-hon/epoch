@@ -1,23 +1,6 @@
-# 接口降级与 tier 持久化（task-34）
+# 接口降级、等级与数据修复
 
-> 日期：2026-12-03
-> 写作用域：`packages/datasource/src/{definition,execute,client,probe,registry,index}.ts`、
-> `packages/datasource/src/__tests__/**`、`docs/subsystems/interface-fallback.md`
-> （+ 最小 API 适配：`apps/api/src/routes/datasource.ts`、`apps/api/src/contracts/datasource.ts`）
-
-## 一、要解决的问题
-
-接口层对本项目数据源可用性的结论很直接：目录里最有用的 `cn.equity.daily`
-（东财 push2his）当前出口 IP 被 WAF 封，只能标 `blocked`；而 `blocked` 的语义是
-**拒绝执行**。结果是「一个免费接口被封 → 整块数据不可用」。本轮补两件事：
-
-1. **主源 + 替代源自动降级**：接口可以声明 `fallbacks`，主源按可降级错误失败时按序换源，
-   并让调用方知道「这份数据来自备胎」。
-2. **tier 持久化**：把探针报告里的 `recommendedTier` 变成注册表里的 `tier`，
-   避免每次启动都靠手改 `tier` 字段。
-
-两条都保持向后兼容：`fallbacks` 是可选字段；未声明的接口执行路径、缓存行为、
-`EndpointRun` 既有字段全部不变。
+> 依据：[`registry.ts`](../../packages/datasource/src/registry.ts) · [`fallback.test.ts`](../../packages/datasource/src/__tests__/fallback.test.ts)
 
 ## 二、接口声明：`fallbacks`
 
@@ -31,7 +14,7 @@
 | 不允许自引用                                                                | `invalid_definition`（"cannot list itself as a fallback"） |
 | 不允许重复 id                                                               | `invalid_definition`（"lists a fallback more than once"）  |
 
-**在 `src/endpoints/*.ts` 里怎么写**（task-35 已按此接线）：
+**在 `src/endpoints/*.ts` 里怎么写**：
 
 ```ts
 export const equityDailyEndpoint = defineEndpoint({
@@ -132,81 +115,9 @@ fallback。`cache=false` 时整条链重新执行。
 - 错误响应**没有**新增 `attempts`：全链失败仍按主源错误码映射 403/502/429，
   错误体保持原样（内部 `EndpointChainError.attempts` 仅包内/日志可用）。
 
-## 五、tier 持久化
+## 生效等级与兼容性
 
-### 5.1 读取（`probe.ts` + `registry.ts`）
-
-```ts
-loadTierOverrides(path, { readFile? }): Promise<TierOverride[]>
-parseTierOverrides(report: unknown): TierOverride[]        // 纯函数
-tierOverridesFromSummary(summary): TierOverride[]          // 纯函数
-applyTierOverrides(registry, overrides): {
-  applied: [{ id, from, to }],
-  skipped: [{ id, reason: "unknown_endpoint" | "invalid_override" }],
-}
-```
-
-`TierOverride = { id: string; recommendedTier: EndpointTier }`。
-
-**接受的报告结构**（全部容错，缺失/非法条目跳过，不抛错）：
-
-```jsonc
-{ "interfaces": [{ "id": "cn.equity.daily", "recommendedTier": "blocked" }] }
-{ "tiers":      [{ "id": "cn.equity.daily", "recommendedTier": "blocked" }] }   // 现有 probe-report.json
-{ "summary": { "rows": [{ "id": "...", "recommendedTier": "..." }] } }
-{ "probes":     [{ "id": "...", "recommendedTier": "..." }] }                   // 无推荐则跳过
-[ { "id": "...", "recommendedTier": "..." } ]                                  // 裸数组
-```
-
-条目也接受 `tier` 字段代替 `recommendedTier`（手写覆盖文件方便）；同一 id 后出现者胜。
-
-`loadTierOverrides`：文件不存在/不可读/JSON 非法/没有推荐字段 → `[]`。
-「探针报告坏了不能阻止 API 启动」是硬要求。
-
-### 5.2 API 启动接线（lead）
-
-```ts
-import { applyTierOverrides, endpointRegistry, loadTierOverrides } from "@epoch/datasource";
-
-const overrides = await loadTierOverrides(
-  process.env.DATASOURCE_PROBE_REPORT ?? "docs/data/probe-report.json",
-);
-const { applied, skipped } = applyTierOverrides(endpointRegistry, overrides);
-logger.info({ applied, skipped }, "datasource tier overrides applied");
-```
-
-建议只在显式开启时应用（例如 `DATASOURCE_APPLY_TIERS=1`），否则「探针报告 → 运行期等级」
-会变成隐式行为，和 `docs/design/interface-layer.md` 「tier 变更要可审计」的要求冲突。
-`applyTierOverrides` 对每个 id 是一次显式 `setTier`，返回值可直接进日志。
-
-## 六、测试（全部不联网）
-
-新增 2 个测试文件，共 **29** 条（原有 101 条全部保留通过）：
-
-`src/__tests__/fallback.test.ts`（17 条）
-
-- 定义期：`fallbacks` 默认 `[]`、catalog summary 省略空值、自引用/非法 id/重复 id 拒绝。
-- 执行期：主源成功不碰备胎；网络失败 → 备胎成功且 `attempts` 记录
-  （`{id, errorCode, latencyMs}`）；主源 blocked → 备胎成功且**主源零请求**；
-  无备胎的 blocked 主源仍按旧行为抛 `blocked_endpoint`；全链失败 → 返回主源错误码/文案 +
-  两条 attempts；深度优先 + 菱形去重（第三个源只请求一次）；缓存命中不重跑 fallback
-  且 `usedId/degraded` 从缓存恢复；blocked 备胎可被请求但标注未认证；
-  调用方取消（`aborted`）不重试。
-- 图校验：环检测（错误信息含完整环路径）、未注册 id、去重顺序、`maxChainLength` 上限。
-
-`src/__tests__/tier-overrides.test.ts`（12 条）
-
-- 解析：`interfaces` / `tiers`+`probes`（现有报告形状）/ `summary.rows` / 裸数组 /
-  `tier` 别名；非法条目（坏 tier、缺 id、非对象）跳过；同 id 后者胜。
-- 加载：注入 reader；缺文件、坏 JSON、无推荐字段 → `[]`。
-- 应用：已知 id 生效并返回 `from→to`；未知 id / 非法条目进 `skipped`；
-  重复应用幂等且不抛错。
-
-`src/__tests__/endpoints.test.ts` 仅做无害放宽（task-35 新增 2 个接口后）：
-「首批 6 个接口」由精确相等改为**子集包含** + tier `toMatchObject`，
-探针 sweep 的 fixture transport 增加腾讯/新浪分支。
-
-## 七、兼容性与已知边界
+启动与运行时应用等级的规则见 [等级策略](../operations/tier-policy.md)，报告写入与触发方式见 [探针运行](../operations/probe-operations.md)。
 
 - **向后兼容**：未声明 `fallbacks` 的接口，`client.run` 走单点执行，返回值只多出
   `usedId`/`degraded`/`attempts` 三个增量字段；缓存键、TTL、错误码、probation 文案不变。
@@ -218,22 +129,7 @@ logger.info({ applied, skipped }, "datasource tier overrides applied");
   探针本身不走 fallback（探针测的是**这个**接口的健康度，否则被封的主源会被备胎掩盖）；
   降级次数还没有 metrics/告警，后续可接 `attempts` 做统计。
 
-## 八、验证命令
-
-```bash
-pnpm --filter @epoch/datasource typecheck
-pnpm --filter @epoch/datasource test        # 148 tests（含新增 29 条）
-pnpm --filter @epoch/api typecheck
-pnpm typecheck                             # 全仓
-```
-
-> 注意：task-35 新增 `cn.equity.daily_tx` / `cn.equity.universe_sina` 并把它们接成
-> `cn.equity.daily` / `cn.equity.universe` 的 fallbacks 之后，`apps/api` 既有测试里
-> 「目录 total=6」「category=equity 精确列表」「blocked 接口 /run 返回 403」三处断言
-> 需要同步更新（不在本轮写作用域内）——blocked 日线现在会经腾讯源返回 200 + `degraded: true`，
-> 这正是本轮要的行为。
-
-## 数据源权威顺序与异常处置（2026-12-07 策略）
+## 数据源选择与异常处置
 
 产品策略原话：**以必盈为准；发现明显异常则用备用数据替换；历史综合以我们最终的数据库为准；实时数据以必盈为准。** 落成四条可执行规则：
 
@@ -273,19 +169,7 @@ quote.all.cn:      cn.quote.all_biying
   复检。`--dry-run` 用「投影序列」给出与真实执行一致的结论。
 - 只增改与定点删除，不整库重灌；异常清单进日志。
 
-### 4. 实测（2026-12-07）
-
-修复前：296 个 cn 标的里 **9 个**在 `2026-02-23/24` 有 +58%~+330% 跳变。
-根因：库内比必盈多了**一根幽灵 bar**（必盈当天无 bar，春节休市；`600519` 库里该日
-收盘 2,565.97，而前后真实值为 1,457.28 → 1,438.78）。
-
-修复后：`repair:candles` 每只删 1 根幽灵行、写入 78 根权威值，**全库异常 bar = 0**；
-筹码分布的「干净段」规则不再被触发（保留作为兜底）。
-
-**仍然需要人工判断的情况**：若两家源对「某日是否有成交」本身有分歧且无法用休市
-日历判定，脚本不会猜——只会复检并报 `failed`，由人确认后再决定删或补。
-
-### 全市场历史入库与数据治理（2026-12-07）
+### 全市场历史入库与数据治理
 
 产品要求：**所有股票都要有本地历史数据**（2022-01-01 起，含北交所），存储不做上限。
 对应两条命令：
@@ -327,61 +211,3 @@ A 股各板涨跌停 10/20/30%），命中就剔除该 bar、保留库内上一�
 
 **容量**：实测约 **355 KB/标的**（≈970 根日线含索引），全市场约 1.8–2.0 GB；
 SQLite 单文件、单写者，灌数期间避免同时跑其它写任务（`withBusyRetry` 会重试）。
-
-### 全量入库实测结果（2026-12-08）
-
-| 项                    | 结果                                                                              |
-| --------------------- | --------------------------------------------------------------------------------- |
-| 标的（cn）            | 5,236（含北交所）                                                                 |
-| 有日线                | **5,235 / 5,236（99.98%）**                                                       |
-| 日线总数              | **5,923,306 根**（2022-01-04 → 2026-12-07）                                       |
-| 平均每标的            | 1,131 根                                                                          |
-| 满窗口（≥900 根）     | 4,805（其余 430 只是 2022 年后上市的新股）                                        |
-| 空数据                | **1**：`301661.SZ`（厂商对代码返回 HTTP 503「redis history miss」，属供应商缺口） |
-| 异常 bar（单日 >50%） | 33（全库占比 0.0006%，未写入/已拦截）                                             |
-| 库大小                | **996.9 MB**（实测 ≈190 KB/标的，低于估算）                                       |
-| 耗时                  | 9,456s ≈ 2.6h（5,229 次请求，0 次配额拦截）                                       |
-| 行业归属              | **5,197 / 5,236（99.3%）**，31 个申万一级行业（`db:sync-industries`，20.8s）      |
-
-全量入库后，市场地图的覆盖从 289 只提升到 **5,222 只**（`/market/map` 的 `covered`），
-选股器宇宙 `total` = 5,579，个股页对任意代码都有 2022 年起的 K 线与筹码。
-
-**已知缺口**：`301661.SZ` 厂商返回 503（其历史库无该代码），resume 重试仍 503；
-这是供应商侧缺口，不是本平台遗漏。可选后续动作：改用备用源（腾讯/新浪）单独补齐，
-但会引入「不复权」基准，需单独标记，故暂不自动混入。
-
-### 市场地图的面积必须对得上市值（2026-12-08）
-
-用户反馈「银行明明占大头，在图里却只是中间一小片」。查到的是**三条独立缺陷叠加**：
-
-1. **指数/ETF 混进方块**：快照里指数行也带一个类似市值的字段（成分股加总），
-   于是「深证成指」一块吃掉近八成画布，把银行、电子全挤成小格。
-   现在 **只有股票（`asset_class = equity`）是方块**；指数/ETF 仍计入
-   `breadth` 与 `total`（全市场宽度口径不变），只是不占面积。
-2. **库内兜底没有权重**：`stored` 路径当时只给 close/volume，客户端量到
-   「市值覆盖率 < 80%」就退化成**等面积方块**——3 万亿的银行和 30 亿小盘一样大，
-   而图例仍写着「面积 = 总市值」。
-   现在库内路径输出 `marketCap`（= `shares_outstanding × close`）与
-   `amount`（= `close × volume`），并按覆盖率如实声明 `weightBasis`。
-3. **股本覆盖率只有 0.4%**：`instruments.shares_outstanding` 原本只有 296 只
-   登记过。新增 `pnpm db:sync-caps`：从实时全市场快照反推
-   **总股本 = 总市值 / 现价** 并落库（幂等、可 dry-run、缺值跳过不填充），
-   覆盖率提升到 **99.7%**（5,222/5,236）。这是**反推值**，页面沿用既有「反推」标注。
-
-一致性约束（都有单测）：
-
-- 图例必须写**实际画出来的**基期——市值 / 成交额 / 等权，不能画等权却标「总市值」；
-- 组间排序、组内排序、组面积、组涨跌幅加权都使用**同一个权重**，不允许出现
-  「排序按成交额、面积按市值」这种自相矛盾的图；
-- 两条路径（live / stored）的量级必须一致：同一只票在两条路径上的面积占比偏差来自
-  市值口径本身（快照市值 vs 股本×收盘价），不接受任何路径退化成等权。
-
-实测（2026-12-08 全市场 5,580 只，前 200 只）：
-
-| 指标            | 结果                              |
-| --------------- | --------------------------------- |
-| 权重基期        | `marketCap`（200/200 节点带市值） |
-| 最大方块        | 工商银行 3.17 万亿（50,963 px²）  |
-| 四大行合计面积  | 约占绘制面积 **14.8%**            |
-| 最大/最小方块比 | **122×**（等权时是 1×）           |
-| 股票覆盖        | 5,221 / 5,580 只带行业分类        |

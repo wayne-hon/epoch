@@ -59,7 +59,7 @@ export function SymbolSearch() {
   }
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative min-w-0">
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
         <input
@@ -91,7 +91,7 @@ export function SymbolSearch() {
           }}
           placeholder={t("common.searchSymbols")}
           aria-label={t("common.searchSymbols")}
-          className="h-8 w-28 rounded-md border border-border/80 bg-background/60 pl-8 pr-7 text-xs text-foreground outline-none transition-all placeholder:text-faint focus:w-40 focus:border-accent/50 focus:ring-2 focus:ring-accent/15 sm:w-52 sm:focus:w-64"
+          className="h-8 w-28 max-w-full rounded-md border border-border/80 bg-background/60 pl-8 pr-7 text-xs text-foreground outline-none transition-all placeholder:text-faint focus:w-40 focus:border-accent/50 focus:ring-2 focus:ring-accent/15 sm:w-52 sm:focus:w-64"
         />
         {query ? (
           <button
@@ -114,7 +114,7 @@ export function SymbolSearch() {
       </div>
 
       {open && debounced.length > 0 ? (
-        <div className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-lg border border-border bg-surface shadow-2xl shadow-black/40">
+        <div className="absolute -left-10 top-full z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] sm:right-0 sm:left-auto overflow-hidden rounded-lg border border-border bg-surface shadow-2xl shadow-black/40">
           {isFetching && results.length === 0 ? (
             <div className="px-3 py-3 text-xs text-faint">{t("common.searching")}</div>
           ) : results.length === 0 ? (

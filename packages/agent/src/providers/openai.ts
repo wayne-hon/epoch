@@ -18,6 +18,7 @@ interface OpenAIToolCallDelta {
 }
 
 interface OpenAIChunk {
+  error?: { message?: string };
   choices?: Array<{
     index?: number;
     delta?: {
@@ -82,11 +83,15 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
   const timeoutMs = options.timeoutMs ?? 120_000;
 
   return async function* stream(request: CompletionRequest): AsyncGenerator<StreamEvent> {
+    const effort = request.model.effort !== "auto" ? request.model.effort : undefined;
     const body: Record<string, unknown> = {
+      ...(effort ? { reasoning_effort: effort } : {}),
       model: request.model.id,
       messages: request.messages.map(toWireMessage),
       stream: true,
-      ...(request.model.maxTokens > 0 ? { max_tokens: request.model.maxTokens } : {}),
+      ...(request.model.maxTokens > 0
+        ? { [effort ? "max_completion_tokens" : "max_tokens"]: request.model.maxTokens }
+        : {}),
       ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
       ...(request.tools.length > 0
         ? {
@@ -101,7 +106,7 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
             tool_choice: "auto",
           }
         : {}),
-      ...(options.temperature === undefined ? {} : { temperature: options.temperature }),
+      ...(effort || options.temperature === undefined ? {} : { temperature: options.temperature }),
     };
 
     const headers: Record<string, string> = {
@@ -153,8 +158,10 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
     try {
       while (!done) {
         const { done: streamDone, value } = await reader.read();
-        if (streamDone) break;
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        // A CRLF pair can straddle reads. Normalize after joining, not per chunk.
+        buffer += decoder.decode(value, { stream: !streamDone });
+        if (streamDone) buffer += "\n\n";
+        buffer = buffer.replace(/\r\n/g, "\n");
 
         let separator = buffer.indexOf("\n\n");
         while (separator >= 0) {
@@ -175,11 +182,15 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
           }
 
           const chunk = JSON.parse(payload) as OpenAIChunk;
+          if (chunk.error)
+            throw new Error(chunk.error.message?.slice(0, 800) || "Model stream failed");
           if (chunk.usage) {
             usage = {
               input: chunk.usage.prompt_tokens ?? 0,
               output: chunk.usage.completion_tokens ?? 0,
-              totalTokens: chunk.usage.total_tokens ?? 0,
+              totalTokens:
+                chunk.usage.total_tokens ??
+                (chunk.usage.prompt_tokens ?? 0) + (chunk.usage.completion_tokens ?? 0),
             };
           }
 
@@ -225,6 +236,7 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
             }
             if (toolCall.function?.arguments) {
               state.arguments += toolCall.function.arguments;
+              if (!state.started) continue;
               yield {
                 type: "tool_call_delta",
                 index,
@@ -233,6 +245,14 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
             }
           }
         }
+        if (streamDone) break;
+      }
+      if (!done && !finishReason) throw new Error("Model stream ended before completion");
+      if (finishReason && !["stop", "tool_calls", "length"].includes(finishReason)) {
+        throw new Error(`Model stopped unexpectedly: ${finishReason}`);
+      }
+      if ([...toolStates.values()].some((state) => !state.started)) {
+        throw new Error("Model returned an incomplete tool name");
       }
     } catch (error) {
       yield {
@@ -245,6 +265,10 @@ export function createOpenAIChatProvider(options: OpenAIChatProviderOptions = {}
               : String(error),
       };
       return;
+    } finally {
+      // Also release the upstream stream when the harness stops consuming early.
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
 
     for (const [index, state] of toolStates) {

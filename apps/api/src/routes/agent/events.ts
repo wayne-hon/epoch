@@ -53,6 +53,8 @@ export function registerEventRoutes<S extends Schema, B extends string>(app: Api
           running: subscription.snapshot.session.running,
         },
         messages: subscription.snapshot.messages,
+        streaming: subscription.snapshot.streaming,
+        liveRuns: subscription.snapshot.liveRuns,
         seq: subscription.snapshot.seq,
       }),
     });

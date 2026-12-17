@@ -8,7 +8,7 @@
  *
  * 口径（docs/design/performance.md、docs/design/jobs.md）：
  * - 覆盖 equity + index：指数日线同样每天更新，否则首页 asOf 与指数卡片会停在旧日期；
- * - 日线默认走必盈（`INGEST_DAILY_ENDPOINT=cn.equity.daily_biying`，前复权），
+ * - 日线默认走必盈（`equity.daily.cn`，前复权），
  *   与回补同一来源，避免复权基准混用；
  * - 写入统一走 `writeBars`（upsert + 物化读模型增量刷新）；
  * - 质量门沿用 `withoutImplausibleBars`，异常 bar 丢弃并计数；
@@ -24,6 +24,8 @@
  */
 
 import { parseArgs } from "node:util";
+import { cnMarket, marketTradingDays } from "@epoch/core";
+import { createDatasourceClient, registerBuiltinEndpoints, stopFeed } from "@epoch/datasource";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { createDatabase } from "../client";
 import { loadRootEnv } from "../load-env";
@@ -33,9 +35,7 @@ import { instruments } from "../schema/instruments";
 import type { Db } from "../types";
 import { withoutImplausibleBars } from "./data-quality";
 import { diffBars, writeBars } from "./ingest";
-import { fetchDailyBarsViaDatasource } from "./ingest-datasource";
-
-process.env.INGEST_DAILY_ENDPOINT ??= "cn.equity.daily_biying";
+import { fetchDailyBarsViaDatasource, mapBars } from "./ingest-datasource";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_LOOKBACK_DAYS = 15;
@@ -54,6 +54,7 @@ interface Summary {
   updated: number;
   unchanged: number;
   failed: number;
+  stale: number;
   anomaliesDropped: number;
   insertedBars: number;
   newestDataDate: string | null;
@@ -103,13 +104,13 @@ async function newestBarsBySymbol(db: Db): Promise<Map<string, number>> {
   return map;
 }
 
-async function cnSymbols(db: Db): Promise<string[]> {
+async function cnSymbols(db: Db) {
   const rows = await db
-    .select({ symbol: instruments.symbol })
+    .select({ symbol: instruments.symbol, assetClass: instruments.assetClass })
     .from(instruments)
     .where(and(eq(instruments.market, "cn"), inArray(instruments.assetClass, ["equity", "index"])))
     .orderBy(instruments.symbol);
-  return rows.map((row) => row.symbol);
+  return rows;
 }
 
 async function main(): Promise<void> {
@@ -124,6 +125,7 @@ async function main(): Promise<void> {
     updated: 0,
     unchanged: 0,
     failed: 0,
+    stale: 0,
     anomaliesDropped: 0,
     insertedBars: 0,
     newestDataDate: null,
@@ -136,10 +138,21 @@ async function main(): Promise<void> {
     if (options.limit > 0) symbols = symbols.slice(0, options.limit);
     summary.symbols = symbols.length;
     const newest = await newestBarsBySymbol(handle.db);
-    const to = new Date();
-    const now = Date.now();
+    registerBuiltinEndpoints();
+    const client = createDatasourceClient({ timeoutMs: options.timeoutMs });
+    const local = new Date(startedAt + 28800000);
+    const latest =
+      Date.parse(local.toISOString().slice(0, 10)) - (local.getUTCHours() < 15 ? DAY_MS : 0);
+    const to = marketTradingDays(
+      new Date(latest - 30 * DAY_MS),
+      new Date(latest),
+      cnMarket.definition,
+    ).at(-1);
+    if (!to) throw Error("No completed session");
+    const target = to.toISOString().slice(0, 10);
+    const now = to.getTime();
 
-    for (const [index, symbol] of symbols.entries()) {
+    for (const [index, { symbol, assetClass }] of symbols.entries()) {
       const newestTs = newest.get(symbol);
       const from =
         newestTs === undefined
@@ -147,11 +160,25 @@ async function main(): Promise<void> {
           : new Date(Math.max(0, newestTs - options.lookbackDays * DAY_MS));
       summary.attempted += 1;
       try {
-        const fetch = await fetchDailyBarsViaDatasource(symbol, from, to, {
-          timeoutMs: options.timeoutMs,
-          log: () => {},
-        });
-        const quality = withoutImplausibleBars(fetch.bars);
+        const fetched =
+          assetClass === "index"
+            ? await client
+                .run("index.daily.cn", {
+                  symbol,
+                  from: from.toISOString().slice(0, 10),
+                  to: target,
+                  limit: 500,
+                })
+                .then((r) => mapBars(r.data).bars)
+            : await fetchDailyBarsViaDatasource(symbol, from, to, { client }).then((r) => {
+                if (r.adjustment !== "qfq")
+                  throw Error("Daily update requires forward-adjusted prices");
+                return r.bars;
+              });
+        const quality = withoutImplausibleBars(
+          fetched.filter((b) => Date.parse(b.time) <= now && Date.parse(b.time) >= from.getTime()),
+        );
+        if (quality.kept.at(-1)?.time.slice(0, 10) !== target) summary.stale++;
         summary.anomaliesDropped += quality.dropped.length;
         const instrument = await findInstrumentBySymbol(handle.db, symbol);
         if (instrument === null) throw new Error("instrument row missing");
@@ -183,6 +210,10 @@ async function main(): Promise<void> {
         summary.failures.push({ symbol, reason });
         if (summary.failures.length <= 20)
           console.error(`[ingest:daily] FAIL ${symbol}: ${reason}`);
+        if (stopFeed(error)) {
+          process.exitCode = 1;
+          break;
+        }
       }
       if ((index + 1) % 200 === 0) {
         console.log(
@@ -201,7 +232,12 @@ async function main(): Promise<void> {
         (options.dryRun ? " (dry-run)" : ""),
     );
     if (options.json) console.log(JSON.stringify(summary));
-    if (summary.failed > 0 && summary.updated === 0) process.exitCode = 1;
+    // A recent maximum alone can hide a failed tail of hundreds of names.
+    if (
+      summary.attempted !== summary.symbols ||
+      summary.failed + summary.stale > summary.symbols * 0.01
+    )
+      process.exitCode = 1;
   } finally {
     await handle.close();
   }

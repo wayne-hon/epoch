@@ -8,6 +8,7 @@ export {
   hkMarket,
   type InstrumentBase,
   isMarketId,
+  isMarketTradingDay,
   type MarketDefinition,
   type MarketId,
   type MarketInstrumentSeed,
@@ -18,10 +19,12 @@ export {
   marketRegistry,
   marketSessionStatus,
   marketTradingDays,
+  nextTradingDay,
   SYMBOLS,
   type TradingSession,
   usMarket,
 } from "../markets";
+export * from "../markets/live";
 export type { CandleRequest, MarketDataProvider, ProviderCapabilities } from "./provider";
 export {
   aShareSymbolFromCode,

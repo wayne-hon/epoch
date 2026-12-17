@@ -34,14 +34,12 @@ export const OPENAPI_TAG_ORDER = [
   "research",
   "backtests",
   "portfolio",
-  "paper",
-  "risk",
-  "analytics",
   "watchlists",
   "audit",
   "packs",
   "datasource",
   "agent",
+  "knowledge",
 ] as const;
 
 export const OPENAPI_EN: OpenApiText = {
@@ -55,13 +53,11 @@ export const OPENAPI_EN: OpenApiText = {
     research: "Hypotheses, experiments, validation, snapshots and strategy lifecycle.",
     backtests: "Long-only SMA crossover backtests over stored history.",
     portfolio: "Book portfolio snapshots.",
-    paper: "Paper-trading accounts, NAV series, fills and gate verdicts.",
-    risk: "Kill switch, hard limits and pre-trade risk checks.",
-    analytics: "Attribution and alpha-decay analytics for paper accounts.",
     watchlists: "Featured and per-user watchlists.",
     audit: "Append-only audit log.",
     packs: "Downloadable reproducible data packs.",
     datasource: "Datasource interface registry, catalog and probes.",
+    knowledge: "Engineering documentation and business research notes.",
     agent: "Research-agent sessions, usage and the adversarial research team.",
   },
   // English is the source language, so there is no overlay to apply.
@@ -79,57 +75,16 @@ export const OPENAPI_ZH: OpenApiText = {
     research: "假设、实验、验证、数据快照与策略生命周期。",
     backtests: "基于历史库的只做多 SMA 交叉回测。",
     portfolio: "账簿组合快照。",
-    paper: "模拟交易账户、净值序列、成交与闸门结论。",
-    risk: "Kill Switch、硬性限额与交易前风险检查。",
-    analytics: "模拟账户的归因与 Alpha 衰减分析。",
     watchlists: "精选与用户自选列表。",
     audit: "只追加的审计日志。",
     packs: "可下载的可复现数据包。",
     datasource: "数据源接口注册表、目录与探针。",
+    knowledge: "工程文档与业务研究笔记。",
     agent: "研究 Agent 会话、用量与对抗式研究团队。",
   },
   operations: {
     getHealth: {
       summary: "存活状态与依赖健康检查",
-    },
-    getDailyReview: {
-      summary: "读取某个交易日的复盘",
-    },
-    upsertDailyReview: {
-      summary: "创建或更新某个交易日的复盘",
-    },
-    listDailyReviewHistory: {
-      summary: "当前用户最近的复盘（含系统共享记录）",
-    },
-    createPaperAccount: {
-      summary: "为策略创建模拟交易账户",
-      description:
-        "登记 GATE 02 所评估的账簿：跟踪哪个策略，以及锚定 `pnlPct` 的初始资金。账户初始净值序列为空；通过 `POST /accounts/{id}/nav` 逐交易日补齐。",
-    },
-    upsertPaperNav: {
-      summary: "写入（或修正）单日净值观测",
-      description:
-        "`(accountId, date)` 是键：同一交易日再次提交会替换当日快照（修正收盘价或调整估值），而不是追加重复行，因此每个账户每天只有一行。`cash` 默认为 0，`positionsValue` 默认为 `nav - cash`；省略时 `pnlPct` 按 `nav / initialCapital - 1` 计算。",
-    },
-    appendPaperFill: {
-      summary: "追加一笔模拟成交",
-      description:
-        "成交是只追加的执行证据：`notional` 默认取 `qty × price`（实际名义金额不同时请显式传入），`fee` 记录佣金与滑点。闸门用它们证明策略确实成交，并度量换手率。",
-    },
-    derivePaperPortfolio: {
-      summary: "从账户成交流水推导组合快照",
-      description:
-        '把截至 `asOf` 的成交回放为持仓与现金，用已存储的日收盘价为持仓估值，并把结果 upsert 为账簿 `paper:<accountId>`（可用 `name` 覆盖）。`pricing` 默认为 `"asof"`：估值取 as-of 截止时**已到达**的最新收盘（`ts` 与 `ingestedAt` 均不晚于当日收盘，与 `getCandles({ asOf })` 规则一致），响应中的 `pit` 报告当天是否冻结了 `data_snapshot` 以及有多少根日线延迟摄入——任一项失败都会使本次运行成为非 PIT，并在 `warnings` 中说明。`pricing: "latest"` 保留 PIT 之前的估值（不看摄入时间的最新日线）用于对比，且不返回 `pit`。卖出数量大于持仓时该笔成交被跳过并作为错误报告（不支持做空）；没有存储收盘价的标的保留持股数，但不计市值与权重，净值只计入已知市值。`(asOf, name)` 是键：新的一天返回 201，同日重新推导会替换并返回 200，因此重试是安全的。',
-    },
-    applyPaperGate: {
-      summary: "评估 GATE 02/03 并保存结论（可选晋级）",
-      description:
-        "根据账户已存储的证据重新计算闸门（`evaluatePaperGate`），把结论持久化到 `strategy_gates`，并写入 `paper.gate` 审计条目。`gate` 默认为 `paper`（GATE 02）；`small_capital` 评估 GATE 03。仅当结论为通过时，`applyTransition: true` 才会推进被跟踪策略：GATE 02 执行 `probation → active`，GATE 03 执行 `active → weighted`。失败/待定的结论会被保存但绝不降级；从其他状态发起晋级会被 422 拒绝，结论仍作为证据保留。同一 UTC 日重复评估同一闸门会就地替换当日记录（记录 id 稳定），因此重试不会产生分叉台账。",
-    },
-    getPaperAccountDetail: {
-      summary: "模拟账户详情：近期净值、成交与 GATE 02/03 结论",
-      description:
-        "返回账户以及最近 60 个日净值观测（由旧到新）、该窗口内的成交，并仅用这些行重新计算两个闸门的评估结果。历史不足时报告为 `pending`（绝不会是 `failed`），因此短序列不会被误判为拒绝。",
     },
     listPortfolioSnapshots: {
       summary: "列出组合快照（最新在前）",
@@ -168,7 +123,7 @@ export const OPENAPI_ZH: OpenApiText = {
     getInstrumentProfile: {
       summary: "聚合标的档案（身份、行情、52 周摘要、公告）",
       description:
-        '为标的详情页提供一次往返的聚合结果。返回 `instrument`（instruments 行）、`quote`（接口层 `cn.quote.sina`，2 秒 TTL；`quote.data.timestamp` 是厂商最近成交时钟）、`history`（最近 250 根已存储日线：lastClose/changePct/high52w/low52w，60 秒 TTL）、`stats`（marketCap = sharesOutstanding × price；无来源的字段省略）以及 `announcements`（CNINFO `cn.equity.announcements`，60 秒 TTL，最多 5 条）。每个区块形如 `{ status: "ok" | "unavailable", data?, note? }`：单个区块失败只降级自身，响应仍为 200。无法为标的推导 CNINFO orgId 时，公告区块带 note 降级。只有未跟踪的标的才返回 404。',
+        '为标的详情页提供一次往返的聚合结果。返回 `instrument`（instruments 行）、`quote`（接口层 `quote.snapshot.cn` 或 `quote.snapshot.bse.cn`，附实际来源和降级标记；`quote.data.timestamp` 是厂商最近成交时钟）、`history`（最近 250 根已存储日线：lastClose/changePct/high52w/low52w，60 秒 TTL）、`stats`（marketCap = sharesOutstanding × price；无来源的字段省略）以及 `announcements`（CNINFO `cn.equity.announcements`，60 秒 TTL，最多 5 条）。每个区块形如 `{ status: "ok" | "unavailable", data?, note? }`：单个区块失败只降级自身，响应仍为 200。无法为标的推导 CNINFO orgId 时，公告区块带 note 降级。只有未跟踪的标的才返回 404。',
     },
     getCandles: {
       summary: "OHLCV 序列，周线/月线按需推导",
@@ -184,7 +139,7 @@ export const OPENAPI_ZH: OpenApiText = {
     getInstrumentMinuteBars: {
       summary: "5/15/30/60 分钟 OHLCV（多日回看）",
       description:
-        '来自接口层能力 `equity.minute_bars.cn` 的分钟线：配置了必盈 licence 时由 `cn.equity.minute_bars_biying`（history `/{level}/n`，30 秒 TTL）提供，声明的回退源是已认证的新浪 `cn.equity.minute_bars`（`getKLineData`，`scale=5|15|30|60`）；未配置时行为与之前完全一致（新浪为源）。`time` 是带 `+08:00` 交易所偏移的完整 ISO-8601 时间；`volume` 以股为单位，`amount` 以元为单位；价格为不复权。`limit` 是尾部窗口（默认 240，上限 1000）：5 分钟约 20.8 个交易日，15 分钟约 41 个，30 分钟约 83 个，60 分钟约 166 个。超过必盈 500 行上限的窗口直接由上限 1000 的新浪接口提供。`bars` 为空数组是有效答案；`status: "unavailable"`（附 `note`）表示没有来源可用，响应封装仍为 200。',
+        '来自接口层能力 `equity.minute_bars.cn` 的分钟线：配置了必盈 licence 时由 `cn.equity.minute_bars_biying`（history `/{level}/n`，30 秒 TTL）提供，声明的回退源是已认证的新浪 `cn.equity.minute_bars`（`getKLineData`，`scale=5|15|30|60`）；未配置时行为与之前完全一致（新浪为源）。`time` 是带 `+08:00` 交易所偏移的完整 ISO-8601 时间；`volume` 以股为单位，`amount` 以元为单位；价格为不复权。`limit` 是尾部窗口（默认 240，上限 1000）：5 分钟约 20.8 个交易日，15 分钟约 41 个，30 分钟约 83 个，60 分钟约 250 个。`bars` 为空数组是有效答案；`status: "unavailable"`（附 `note`）表示没有来源可用，响应封装仍为 200。',
     },
     getInstrumentDepth: {
       summary: "A 股五档盘口快照",
@@ -205,7 +160,7 @@ export const OPENAPI_ZH: OpenApiText = {
     getMarketPools: {
       summary: "涨跌股池（涨停/跌停/强势/次新/炸板，可降级区块）",
       description:
-        '来自接口层能力 `equity.pool.cn` 的单池可降级区块（当前为必盈 `cn.equity.pools_biying`，60 秒缓存）。`pool` 取 limit_up（`ztgc`）、limit_down（`dtgc`）、strong（`qsgc`）、new（`cxgc`）、broken（`zbgc`）；`date` 默认今天（东八区）。行内为 `symbol`、`name`、`price`、`changePercent`（比率）、`amount`（元）、`turnoverRate`（比率），以及该池发布时才有的 `boardCount`、`firstSealTime`/`lastSealTime`（`HH:MM:SS`）、`sealAmount`（元）、`brokenCount`、`reason`。非交易日或池为空时返回 `status: "unavailable"` 并附 `note`（绝不返回“ok + 空行”）；未知 pool 或非法日期是统一的 400 错误信封。',
+        '来自接口层能力 `equity.pool.cn` 的单池可降级区块（当前为必盈 `cn.equity.pools_biying`，60 秒缓存）。`pool` 取 limit_up（`ztgc`）、limit_down（`dtgc`）、strong（`qsgc`）、new（`cxgc`）、broken（`zbgc`）；`date` 默认今天（东八区）。行内为 `symbol`、`name`、`price`、`changePercent`（比率）、`amount`（元）、`turnoverRate`（比率），以及该池发布时才有的 `boardCount`、`consecutiveBoards`（仅明确的连续板数）、`firstSealTime`/`lastSealTime`（`HH:MM:SS`）、`sealAmount`（元）、`brokenCount`、`reason`。非交易日或池为空时返回 `status: "unavailable"` 并附 `note`（绝不返回“ok + 空行”）；未知 pool 或非法日期是统一的 400 错误信封。',
     },
     getMarketSectors: {
       summary: "板块列表与板块成分股（可降级区块）",
@@ -278,7 +233,7 @@ export const OPENAPI_ZH: OpenApiText = {
     createAgentAutomation: {
       summary: "创建每日定时或行情条件触发的 Agent 自动化任务",
       description:
-        "`kind=schedule` 需要 `schedule.time`（本地 HH:MM），每天最多触发一次；`kind=condition` 需要标的与价格/涨跌幅阈值，仅在条件由假转真时触发。触发后按提示词与模式启动一个 Agent 会话。",
+        "`kind=schedule` 需要 `schedule.time`（本地 HH:MM），每天最多触发一次；`kind=condition` 需要标的与价格/涨跌幅阈值，仅在条件由假转真时触发。指定 sessionId 可绑定本人同模式会话，留空则在创建任务时建立专属会话，后续触发持续复用。",
     },
     updateAgentAutomation: {
       summary: "更新 Agent 自动化任务",
@@ -287,7 +242,7 @@ export const OPENAPI_ZH: OpenApiText = {
       summary: "删除 Agent 自动化任务",
     },
     runAgentAutomation: {
-      summary: "立即运行自动化任务（创建一个 Agent 会话）",
+      summary: "立即在绑定会话运行自动化任务",
     },
     appendExperimentTrial: {
       summary: "向实验追加一条试验（服务端分配 seq）",
@@ -325,26 +280,6 @@ export const OPENAPI_ZH: OpenApiText = {
       summary: "列出审计条目（最新在前）",
       description:
         "读取只追加的审计日志。配置了认证 provider 时需要登录会话（`auth: null` 的本地/演示启动可匿名读取）。可按 `entity`、`entityId`、`action` 和/或 `actorId` 过滤；`limit` 上限为 200。没有写接口——条目由 `experiment.validate` 等受审计动作追加。",
-    },
-    getRiskStatus: {
-      summary: "当前 KILL SWITCH 状态与硬性风控限额",
-      description:
-        "返回持久化的 KILL SWITCH 状态（`frozen`、`reason`、`since`、`actorId`）、生效的硬性限额（单票 5%、行业 15%、净敞口默认 ±20%）以及状态读取时间。配置了认证 provider 时需要登录会话（`auth: null` 的本地/演示启动视为受信）。",
-    },
-    freezeRisk: {
-      summary: "冻结平台（KILL SWITCH）",
-      description:
-        "冻结所有 paper 账簿变更，直到人工重置。`reason` 必填并随冻结一起记录；`actor` 可覆盖记录的操作用户 id。冻结期间重复调用是幂等的：保留原始 `since` 并返回 `changed: false`。写入 `risk.kill` 审计条目。",
-    },
-    resetRisk: {
-      summary: "人工复核后重新武装平台",
-      description:
-        "清除 KILL SWITCH。`reason` 必填，使每次解冻都可归因；重置会记录在标志（`frozen: false`、重置原因与操作者）以及 `risk.reset` 审计条目中。在已解除状态调用是空操作（`changed: false`）。没有自动重置路径。",
-    },
-    checkRisk: {
-      summary: "用硬性限额与熔断器检查快照",
-      description:
-        "纯计算：复用 `@epoch/quant` 的 `checkRiskLimits` 与 `evaluateCircuitBreakers`，不写入任何内容。仅当没有限额违规且没有熔断动作时 `ok` 为 true；`actions` 是有序的升级计划（`stop-new`/`halve`/`liquidate`），`halted` 表示订单流必须完全停止。比率是小数（0.05 = 5%），非正净值会被报告为 `invalid-input` 违规，而不是拒绝请求。",
     },
     listWatchlists: {
       summary: "当前用户的自选列表，访客返回精选列表",
@@ -454,16 +389,9 @@ export const OPENAPI_ZH: OpenApiText = {
       description:
         "运维端点（不面向浏览器）。对所有已注册接口运行 `probeAll`——默认每个接口一次采样，允许 `samples` 1-3——然后把人工 pin 文件与探针报告的分级建议应用到进程级注册表。人工 pin 先应用，并保护其 id 不受报告影响（`skipped: pinned`）；报告建议遵循解析后的 `DATASOURCE_TIER_POLICY`（默认 `downgrade-only`）。需要 `Authorization: Bearer <DATASOURCE_ADMIN_TOKEN>`；该环境变量未设置时路由返回 404。每个进程一次只允许一次扫描（409），每个 IP 每分钟两次触发（429）。响应包含采样、摘要与分级决策，但绝不包含上游 URL、请求头或管理员 token。",
     },
-    getAttribution: {
-      summary: "模拟账户的近似 Brinson 归因",
-      description:
-        '读取账户近期日净值序列（`paper_nav`）、最新组合快照（优先使用推导出的 `paper:<accountId>` 账簿，缺失时回退到最新账簿并给出警告）以及基准指数的已存储日收盘，然后用 `@epoch/quant` 的 `brinsonAttribution` 把窗口主动收益分解为 allocation / selection / interaction。**这是近似的个券级 Brinson 分解，不是标准 Brinson**：存储中没有指数成分股，因此基准权重是对有价持仓的等权代理（现金的基准权重为 0），每段的基准收益都取指数区间收益；`method` 及其 `caveats` 在每个 `ok` 响应中都会说明这一点。证据不足时（净值观测少于 20、无快照/持仓、基准缺失或不是指数、无基准收盘）返回 `200` 与 `status: "unavailable"` 及 `note`，而不是编造 0% 归因。部分分解（持仓缺权重或缺收盘）仍为 `ok`，但 `residual`/`consistent` 为 `null`，并在 `coverage`/`warnings` 中列出被跳过的标的。paper 账户不存在时返回 `404`；配置了认证且无会话时返回 `401`。',
-    },
-    getAlphaDecay: {
-      summary: "模拟账户的滚动 Sharpe Alpha 衰减状态",
-      description:
-        '把账户的日净值序列转换为日收益，再转换为 20 日滚动年化 Sharpe（√252），并交给 `@epoch/quant` 的 `alphaDecay`，以滚动窗口峰值为参照。结论为 `ok` / `decay`（比率 ≤ 50%，降权）/ `halt`（比率 ≤ 30%，降级），并给出产生该结论的阈值与原因。滚动观测少于 `window` 时响应仍为 `ok`，但报告 `sufficient: false`——短样本不能证明健康。账户净值观测少于 20 条（或不足一个滚动窗口）时返回 `200` 与 `status: "unavailable"` 及说明，而不是伪造的零值；未知账户返回 `404`，配置了认证且无会话时返回 `401`。',
-    },
+    browseKnowledge: { summary: "按知识库检索和阅读文章" },
+    writeKnowledge: { summary: "维护个人研究笔记" },
+    manageAgentFolder: { summary: "创建、重命名或删除空工作区" },
     listAgentSessions: {
       summary: "列出当前用户的 Agent 会话",
     },
@@ -479,7 +407,7 @@ export const OPENAPI_ZH: OpenApiText = {
     createAgentPreset: {
       summary: "创建自定义专家模式",
       description:
-        "写入一条用户私有的专家模式：name 必填，description/systemPrompt/tools/skills/mcpServers 可选。tools 为空表示全部工具；未知工具名返回 400。需登录。",
+        "写入一条用户私有的专家模式：name 必填，description/systemPrompt/tools/skills/mcpServers 可选。tools 为空表示默认工具；未知工具名返回 400。需登录。",
     },
     updateAgentPreset: {
       summary: "更新自定义专家模式",
@@ -502,6 +430,8 @@ export const OPENAPI_ZH: OpenApiText = {
     abortAgentSession: {
       summary: "中止当前运行",
     },
+    workspaceFiles: { summary: "列出当前会话工作区的文件" },
+    manageWorkspace: { summary: "切换模型、重命名、归档、分支或永久删除会话和文件" },
     compactAgentSession: {
       summary: "将较早上下文压缩为摘要",
     },

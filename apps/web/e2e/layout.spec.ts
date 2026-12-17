@@ -11,24 +11,7 @@ test.beforeEach(async ({ context }) => {
   await pinPreferences(context, { locale: "zh", theme: "dark" });
 });
 
-const pages = [
-  "/",
-  "/daily",
-  "/markets",
-  "/cockpit",
-  "/watchlist",
-  "/agent",
-  "/usage",
-  "/team",
-  "/research",
-  "/validation",
-  "/paper",
-  "/risk",
-  "/analytics",
-  "/ledger",
-  "/workbench",
-  "/symbols/600519.SH",
-];
+const pages = ["/", "/watchlist", "/agent", "/usage", "/ledger", "/symbols/600519.SH"];
 
 for (const path of pages) {
   test(`fits the viewport on ${path}`, async ({ page }) => {
@@ -53,63 +36,30 @@ test("keeps the header usable on a phone", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Epoch home" })).toBeVisible();
   await expect(page.getByRole("button", { name: "偏好设置" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "A 股总览" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "市场", level: 1 })).toBeVisible();
 });
 
-/**
- * The phone header replaces fourteen flat links with four collapsible groups.
- * Expanding them all is the widest state the header can reach, so it is the one
- * that has to stay inside 390px.
- */
-test("groups the phone navigation without overflowing", async ({ page }) => {
-  await page.goto("/");
-  const nav = page.getByRole("navigation", { name: "主导航" });
-
-  // The group owning the current page starts expanded; the others do not.
-  await expect(nav.getByRole("button", { name: "市场" })).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("link", { name: "观察台" })).toBeVisible();
-
-  await nav.getByRole("button", { name: "研究" }).click();
-  await nav.getByRole("button", { name: "交易" }).click();
-  await nav.getByRole("button", { name: "系统" }).click();
-  await expect(nav.getByRole("link", { name: "研究助手" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "API 文档" })).toBeVisible();
-
-  const metrics = await page.evaluate(() => ({
-    overflow: document.documentElement.scrollWidth - window.innerWidth,
-    bodyOverflow: document.body.scrollWidth - window.innerWidth,
-  }));
-  expect(metrics.overflow, "expanded phone navigation overflow").toBeLessThanOrEqual(0);
-  expect(metrics.bodyOverflow, "expanded phone navigation body overflow").toBeLessThanOrEqual(0);
-});
-
-test.describe("desktop grouped navigation", () => {
-  test.use({ viewport: { width: 1366, height: 900 } });
-
-  test("opens a group dropdown, navigates and marks the current page", async ({ page }) => {
+for (const width of [390, 1024, 1366]) {
+  test(`four primary entries and one system menu at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "主导航" });
-    const market = nav.getByRole("button", { name: "市场" });
-    await market.click();
-
-    const cockpitLink = nav.getByRole("link", { name: "观察台" });
-    await expect(cockpitLink).toBeVisible();
-    await cockpitLink.click();
-
-    await expect(page).toHaveURL(/\/cockpit$/);
-    await expect(page.getByRole("heading", { name: "观察台", level: 1 })).toBeVisible();
-
-    // After the client-side navigation the same group reopens with the current
-    // page marked, which is also the rule the pure nav helper is tested on.
-    await market.click();
-    await expect(nav.getByRole("link", { name: "观察台" })).toHaveAttribute("aria-current", "page");
-
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(overflow, "desktop navigation overflow").toBeLessThanOrEqual(0);
+    await expect(nav.getByRole("link")).toHaveText(["市场", "自选", "研究"]);
+    await expect(nav.getByRole("link", { name: "研究" })).toHaveAttribute("href", "/agent");
+    const system = nav.getByRole("button", { name: "系统" });
+    await system.click();
+    await expect(nav.getByRole("link", { name: "API 文档" })).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(system).toHaveAttribute("aria-expanded", "false");
+    const watch = nav.getByRole("link", { name: "自选" });
+    await watch.click();
+    await expect(page).toHaveURL(/\/watchlist$/);
+    await expect(watch).toHaveAttribute("aria-current", "page");
   });
-});
+}
 
 /**
  * The market desk is a one-screen terminal: the document itself must not scroll
@@ -126,8 +76,9 @@ for (const viewport of [
 
     test("keeps the whole desk inside the viewport", async ({ page }) => {
       await page.goto("/");
-      await expect(page.getByRole("heading", { name: "A 股总览" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "行业热力图" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "市场", level: 1 })).toBeVisible();
+      await expect(page.getByRole("tab", { name: "市值热力图" })).toBeVisible();
+      await expect(page.getByRole("tab", { name: "成交额热力图" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "市场宽度" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "行业排行" })).toBeVisible();
 
@@ -165,11 +116,11 @@ for (const viewport of [
     test("fills every corner of the grid with content", async ({ page }) => {
       await page.goto("/");
       await page.locator("[data-desk-frame]").waitFor({ state: "attached" });
-      await page.waitForTimeout(800);
+      await expect(page.getByRole("heading", { name: "行业排行" })).toBeVisible();
 
       const density = await page.evaluate(() => {
-        const grid = document.querySelector("[data-desk-frame] > div:last-child");
-        const panels = grid ? [...grid.querySelectorAll("section")] : [];
+        const grid = document.querySelector("[data-market-grid]");
+        const panels = [...document.querySelectorAll("[data-market-grid] h2")];
         return {
           panels: panels.length,
           // Every column is a direct child of the grid wrapper; none may grow
@@ -181,7 +132,7 @@ for (const viewport of [
         };
       });
 
-      expect(density.panels, "desk panels").toBeGreaterThanOrEqual(6);
+      expect(density.panels, "desk panels").toBeGreaterThanOrEqual(5);
       expect(density.columnWidths).toHaveLength(3);
       expect(density.columnWidths.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(
         density.viewportWidth,
@@ -248,11 +199,11 @@ test.describe("watchlist page", () => {
     await page.getByRole("button", { name: "新建分组" }).click();
     await page.getByRole("textbox", { name: "分组名称" }).fill("核心观察");
     await page.getByRole("button", { name: "创建" }).click();
-    await expect(page.getByText("核心观察")).toBeVisible();
+    await expect(page.locator("[data-watchlist-group]").getByText("核心观察")).toBeVisible();
 
     // The overlay lives in localStorage, so it survives a full document reload.
     await page.reload();
-    await expect(page.getByText("核心观察")).toBeVisible();
+    await expect(page.locator("[data-watchlist-group]").getByText("核心观察")).toBeVisible();
   });
 });
 
@@ -272,6 +223,6 @@ test.describe("watchlist charts on a phone", () => {
 
 test("home no longer renders a watchlist module", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "行业热力图" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "市值热力图" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "自选" })).toHaveCount(0);
 });

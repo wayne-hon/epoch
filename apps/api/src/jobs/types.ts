@@ -30,6 +30,8 @@ export interface JobDefinition {
   schedule: JobSchedule;
   /** pnpm script to invoke, e.g. `ingest:daily` under `@epoch/db`. */
   script: string;
+  /** Required fresh auction prints, inherited by copies of the plan. */
+  auctionSession?: "open" | "close" | "both";
   /** Extra argv passed after `--`. */
   args?: readonly string[];
   /** Extra env for the child only (budgets, endpoints, …). */

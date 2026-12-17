@@ -1,8 +1,14 @@
 # 数据库设计：全端单一 SQLite
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`packages/db/src/client.ts`、`packages/db/src/sqlite/`、`packages/db/src/schema/`、`packages/db/drizzle/`
+> 依据：[`client.ts`](../../packages/db/src/client.ts) · [`schema`](../../packages/db/src/schema) · [`drizzle`](../../packages/db/drizzle) · [`sqlite.test.ts`](../../packages/db/src/__tests__/sqlite.test.ts) · [数据源轨迹](../../packages/db/src/feed-trace.ts)
 
 ## 结论 / 契约
+
+迁移 `0033_session_research` 增加定时任务及竞价订阅的会话外键。仅接回同属主、同模式且未归档的历史会话，否则暂停。`auction_flows.review` 存一日一份核验，`agent_compactions.archive` 只保存从当前上下文移出的消息，与替换操作同事务提交。删除会话时清空关联证据。升级前备份，升级后检查 `foreign_key_check` 及绑定数，运行 [自动化测试](../../apps/api/src/automations/service.test.ts)。
+
+迁移 `0032_auction_focus`：`auction_subscriptions.focused` 默认关闭；`auction_flows.focus` 按账号与交易日保存研究名单、回答引用、冻结时刻及首份有效撮合。删除对应会话时触发器清空关联与内容并停止未完成流程。自动研究与用户预案账本独立，验证见[订阅测试](../../apps/api/src/automations/auction-flow.test.ts)。
+
+迁移 `0030_feed_trace`：`feed_subscriptions` 保存系统级刷新绑定，`feed_deliveries` 以订阅和发布槽唯一认领；`feed_trace` 按分钟、端点、提供方、触发、批次、结果和 HTTP 状态归并，写入时按日清理超过 31 天的桶。不存 URL、请求参数或行情正文。运行服务前应先迁移，见[刷新与轨迹](../subsystems/agent-automations.md#数据日历与系统轨迹)。
 
 **一个引擎（SQLite）、一份 schema、一套迁移。** 服务端、桌面、移动用不同驱动打开同构的 SQLite 数据库；服务端是唯一写主库的一方，端侧只写自己的本地热缓存库。
 
@@ -91,10 +97,20 @@ PRAGMA wal_autocheckpoint = 1000;
 - 端侧（`@epoch/local-db`）**绝不打开**服务端 `.data/epoch.sqlite`：单写者约束下，两个进程同时写同一文件只会互相阻塞并放大损坏风险。
 - 数据库健康检查用 `ping()`（`SELECT 1`），不依赖驱动私有 API。
 
+## 历史表兼容
+
+[兼容定义](../../packages/db/src/schema/legacy.ts) 仅维护已有历史表和索引的 DDL，不提供应用读写入口。不要因为移除页面而自动清空已有数据库；迁移生成时检查是否意外包含删除表的语句。
+
+## 会话目录与删除边界
+
+`agent_workspaces` 管理目录，`agent_sessions.workspace_id` 可空。工作区只做分组，文件仍归会话所有，删除目录不应级联删除会话。应用仅允许删除空目录。迁移验证应同时覆盖未分组会话、跨账号拒绝、分支继承及归档保护，见 [生命周期测试](../../apps/api/src/agent/team/runs.test.ts)。
+
+迁移 [0029](../../packages/db/drizzle/0029_short_plan_events.sql) 增加 `short_plan_events`，以会话、交易日、阶段为主键。应用只追加计划、首次有效竞价和首次有效收盘观察，冲突不更新。原计划时间来自服务器，不能由模型或客户端回填。这是应用层约束，不是防管理员修改的存证服务。记录随会话永久删除，分支不复制表记录；聊天副本仍可能含历史文本。用[账本测试](../../apps/api/src/agent/short-plan.test.ts)验证并发、权限、时间与级联，用 `pnpm --filter @epoch/db test src/__tests__/sqlite.test.ts` 验证迁移与重放。
+
 ## 证据与验证
 
-- 引擎与表结构的性能/体积依据：`node:sqlite` 在 75 万行（300 标的 × 2500 根）上的写入、点查、区间聚合、开库耗时与库文件体积，见 [内嵌库基准](../data/bench-embedded-db.json)。该报告同时给出 `WITHOUT ROWID`、WAL 调优与覆盖索引各变体的对比，本文只把结论固化为上面的规范。
-- 不变量由测试守护：`pnpm --filter @epoch/db test` 在 `:memory:` SQLite 上跑仓储与迁移；`pnpm db:reset && pnpm dev` 后 `/health` 的 `database` 应为 ok。
+- 引擎与表结构的性能/体积依据：`node:sqlite` 在 75 万行（300 标的 × 2500 根）上的写入、点查、区间聚合、开库耗时与库文件体积，见 `pnpm bench:sqlite` 生成的本地报告 `docs/data/bench-embedded-db.json`。该报告同时给出 `WITHOUT ROWID`、WAL 调优与覆盖索引各变体的对比，本文只把结论固化为上面的规范。
+- 不变量由测试守护：`pnpm --filter @epoch/db test` 在 `:memory:` SQLite 上跑仓储与迁移；启动隔离的开发环境后 `/health` 的 `database` 应为 ok。
 - 灌数幂等由主键 upsert 保证：同一 `(instrument_id, interval, ts)` 重复写入是覆盖/忽略，不是追加。
 
 ## 边界与非目标

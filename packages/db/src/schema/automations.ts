@@ -6,6 +6,7 @@ import type {
   AutomationSchedule,
 } from "@epoch/core";
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { agentSessions } from "./agent";
 import { users } from "./auth";
 
 /**
@@ -35,6 +36,7 @@ export const agentAutomations = sqliteTable(
     /** 定时任务的下一次触发时刻；条件任务不使用。 */
     nextRunAt: integer("next_run_at", { mode: "timestamp_ms" }),
     lastRunAt: integer("last_run_at", { mode: "timestamp_ms" }),
+    sessionId: text("session_id").references(() => agentSessions.id, { onDelete: "set null" }),
     lastSessionId: text("last_session_id"),
     lastStatus: text("last_status").$type<AutomationRunStatus | null>(),
     lastError: text("last_error"),

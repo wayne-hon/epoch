@@ -14,10 +14,10 @@ test.describe("dashboard", () => {
     page.on("pageerror", (error) => errors.push(error.message));
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "A-share overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Market", level: 1 })).toBeVisible();
     await expect(page.getByText("Synthetic feed")).toBeVisible();
     // The home watchlist module moved to /watchlist; the desk keeps the heatmap.
-    await expect(page.getByRole("heading", { name: "Sector heatmap" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Market cap" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Market breadth" })).toBeVisible();
 
     // The limit-up pool is vendor data and may be empty outside the session; the
@@ -27,17 +27,13 @@ test.describe("dashboard", () => {
       .filter({ hasText: "Avg change" })
       .locator("tbody tr");
     await expect(industryRows.first()).toBeVisible();
-    // The desk first paints the treemap fallback (two breadth buckets) and swaps
-    // to the whole-market map when it lands, so poll instead of counting once.
-    await expect.poll(() => industryRows.count(), { timeout: 15_000 }).toBeGreaterThan(3);
-
-    // Prices are rendered with a currency symbol, not as placeholders.
+    // The offline seed may only have the unclassified bucket. Check actual data, not vendor coverage.
+    const ranking = page.getByRole("region", { name: "Industry ranking" });
     await expect(
-      page
-        .locator("table tbody")
-        .getByText(/[¥$€]\d/)
-        .first(),
+      ranking.getByText(`${await industryRows.count()} industries`, { exact: true }),
     ).toBeVisible();
+    await expect(industryRows.first().getByRole("cell").nth(1)).toHaveText(/[+-]?\d+\.\d+%/);
+    await expect(industryRows.first().getByRole("link")).toHaveAttribute("href", /^\/symbols\//);
     expect(errors).toEqual([]);
   });
 
@@ -56,25 +52,58 @@ test.describe("dashboard", () => {
 });
 
 test.describe("markets", () => {
-  test("filters the universe and switches market modules", async ({ page }) => {
+  test("switches heatmap weights and redirects retired routes", async ({ page }) => {
     await page.goto("/markets");
-    await expect(page.getByRole("heading", { name: "Markets" })).toBeVisible();
-    // The page opens on the market-cap heatmap; the table lives in its own tab.
-    await page.getByRole("tab", { name: "Instrument list" }).click();
-    const rows = page.locator("table tbody tr");
-    await expect(rows.first()).toBeVisible();
-    expect(await rows.count()).toBeGreaterThan(10);
-
-    await page.getByRole("tab", { name: "US USD" }).click();
-    await expect(page.locator("table tbody")).toContainText("AAPL");
-
-    await page.getByRole("tab", { name: "Crypto USD" }).click();
-    await expect(page.locator("table tbody tr")).toHaveCount(2);
-    await expect(page.locator("table tbody")).toContainText("BTC-USD");
+    await expect(page).toHaveURL(/\/$/);
+    const turnover = page.getByRole("tab", { name: "Turnover", exact: true });
+    const map = page.waitForRequest(
+      (req) =>
+        req.url().includes("/market/map?") &&
+        new URL(req.url()).searchParams.get("weight") === "amount",
+    );
+    await turnover.click();
+    await map;
+    await expect(turnover).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Instrument list" })).toHaveCount(0);
+    await page.goto("/cockpit");
+    await expect(page).toHaveURL(/\/watchlist$/);
   });
 });
 
+test("watchlist search, persistence and symbol actions", async ({ page }) => {
+  await page.route("**/api/v1/watchlists*", (route) => route.fulfill({ json: { watchlists: [] } }));
+  await page.goto("/watchlist");
+  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Add symbol" }).click();
+  await dialog.getByRole("searchbox").fill("600519");
+  await dialog.getByRole("button", { name: /600519/ }).click();
+  const rows = page.locator("[data-watchlist-row]");
+  await expect(rows).toHaveCount(1);
+  await page.reload();
+  await expect(rows.first()).toContainText("600519");
+  await page.goto("/symbols/600519.SH");
+  await page.getByRole("button", { name: "Watching", exact: true }).click();
+  await dialog.getByRole("button", { name: "Remove from watchlist" }).click();
+  await page.getByRole("button", { name: "Add to watchlist", exact: true }).click();
+  await dialog.getByRole("button", { name: "Add to watchlist" }).click();
+  await expect(page.getByRole("button", { name: "Watching", exact: true })).toBeVisible();
+});
+
 test.describe("symbol", () => {
+  test("falls back to daily candles without React key warnings", async ({ page }) => {
+    const warnings: string[] = [];
+    page.on("console", (message) => {
+      if (/unique .*key.* prop/i.test(message.text())) warnings.push(message.text());
+    });
+    await page.route("**/instruments/601288.SH/intraday*", (route) =>
+      route.fulfill({ json: { status: "unavailable" } }),
+    );
+    await page.goto("/symbols/601288.SH");
+    await expect(page.getByText(/showing the daily chart instead/)).toBeVisible();
+    await expect(page.locator('[data-price-chart="1d"] canvas').first()).toBeVisible();
+    expect(warnings).toEqual([]);
+  });
+
   test("shows the chart, indicators and statistics", async ({ page }) => {
     await page.goto("/symbols/600519.SH");
     // The h1 is the instrument name; the ticker lives in an adjacent span.
@@ -106,35 +135,34 @@ test.describe("symbol", () => {
   });
 });
 
-test.describe("validation", () => {
-  test("runs walk-forward validation and reports gates", async ({ page }) => {
-    await page.goto("/validation");
-    await expect(page.getByRole("heading", { name: "Validation workbench" })).toBeVisible();
-
-    await page.getByRole("button", { name: /Run validation/ }).click();
-
-    await expect(page.getByText(/GATE 01/).first()).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByText("Deflated Sharpe").first()).toBeVisible();
-    await expect(page.getByText("PBO").first()).toBeVisible();
-    await expect(page.getByText("Walk-forward folds")).toBeVisible();
-    await expect(page.getByText("Variant family")).toBeVisible();
-  });
+test("legacy research links resolve to the agent", async ({ request }) => {
+  for (const path of ["/research", "/team", "/validation", "/workbench"]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status()).toBe(307);
+    expect(new URL(response.headers().location ?? "", response.url()).pathname).toBe("/agent");
+  }
 });
 
-test.describe("research", () => {
-  test("runs a backtest and reports metrics", async ({ page }) => {
-    await page.goto("/research");
-    await expect(page.getByRole("heading", { name: "Backtest lab" })).toBeVisible();
-    await page.getByRole("button", { name: /Run backtest/ }).click();
+test("home refreshes the selected market without leaking the domestic index", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: /000001\.SH/ }).first()).toBeVisible();
+  const us = page.getByRole("tab", { name: "US USD" });
+  await us.click();
+  await expect(us).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Sector heatmap" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /000001\.SH/ })).toHaveCount(0);
+  const refreshed = page.waitForResponse((response) =>
+    response.url().includes("/market/overview?market=us"),
+  );
+  await page.getByRole("button", { name: "Refresh market data", exact: true }).first().click();
+  expect((await refreshed).ok()).toBe(true);
+  await page.getByRole("tab", { name: /A-shares/ }).click();
+  await expect(page.getByRole("link", { name: /000001\.SH/ }).first()).toBeVisible();
+});
 
-    await expect(page.getByText("Equity curve")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Total return")).toBeVisible();
-    await expect(page.getByText("Max drawdown")).toBeVisible();
-    await expect(
-      page
-        .locator("table")
-        .getByText(/Buy|Sell/)
-        .first(),
-    ).toBeVisible();
-  });
+test("retired trading pages no longer resolve", async ({ request }) => {
+  for (const path of ["/daily", "/paper", "/risk", "/analytics"]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(404);
+  }
 });

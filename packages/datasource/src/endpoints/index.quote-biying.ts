@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defineEndpoint, type EndpointDefinition } from "../definition";
+import { DatasourceError } from "../errors";
 import type { FetchResponseLike } from "../transport";
 import {
   assertNoBiyingEnvelopeError,
@@ -150,10 +151,14 @@ export function parseBiyingIndexQuote(raw: unknown): BiyingIndexQuote {
   const price = toFiniteNumber(quote.p);
   const prevClose = toFiniteNumber(quote.yc);
   if (price === undefined || price < 0) {
-    throw new Error(`${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot has no usable "p" (price) cell`);
+    throw new DatasourceError(
+      "decode_error",
+      `${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot has no usable "p" (price) cell`,
+    );
   }
   if (prevClose === undefined || prevClose < 0) {
-    throw new Error(
+    throw new DatasourceError(
+      "decode_error",
       `${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot has no usable "yc" (previous close) cell`,
     );
   }
@@ -187,12 +192,16 @@ export function parseBiyingIndexQuote(raw: unknown): BiyingIndexQuote {
 
   const clock = parseBiyingClock(quote.t);
   if (clock.date === undefined || clock.time === undefined || clock.timestamp === undefined) {
-    throw new Error(
+    throw new DatasourceError(
+      "decode_error",
       `${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot has no usable "t" (print clock); a realtime quote must carry its vendor timestamp`,
     );
   }
   if (!CLOCK_TIME.test(clock.time)) {
-    throw new Error(`${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot clock is malformed`);
+    throw new DatasourceError(
+      "decode_error",
+      `${BIYING_INDEX_QUOTE_ENDPOINT_ID} snapshot clock is malformed`,
+    );
   }
 
   const open = optionalNonNegative(quote.o);

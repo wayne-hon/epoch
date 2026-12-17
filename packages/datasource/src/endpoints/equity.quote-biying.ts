@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { defineEndpoint, type EndpointDefinition } from "../definition";
-import type { FetchResponseLike } from "../transport";
 import {
   assertNoBiyingEnvelopeError,
   BIYING_BASE_URL,
   BIYING_QUOTE_VOLUME_MULTIPLIER,
   type BiyingCredentialOptions,
-  biyingSymbolFromResponseUrl,
+  biyingStockSymbol,
   createBiyingKeyResolver,
   requireBiyingKey,
   toBiyingCode,
@@ -14,7 +13,7 @@ import {
 import { expectRecord, RESEARCH_USER_AGENT, toFiniteNumber, toTrimmedString } from "./shared";
 
 /**
- * Real-time A-share quote snapshot from Biying `GET /hsrl/ssjy/{code}.{market}/{licence}`.
+ * Real-time A-share quote snapshot from Biying `GET /hsrl/ssjy/{code}/{licence}`.
  *
  * - one symbol per request; the licence is part of the **path** (verified), so a
  *   request URL is a secret and this layer never logs it;
@@ -22,14 +21,9 @@ import { expectRecord, RESEARCH_USER_AGENT, toFiniteNumber, toTrimmedString } fr
  *   `{ t: "YYYY-MM-DD HH:mm:ss", p: 现价, pc: 涨跌幅(%), ud: 涨跌额, v: 成交量,
  *   cje: 成交额(元), hs: 换手率(%), pe, o/h/l, yc: 前收, sz: 总市值(元),
  *   lt: 流通市值(元), zf: 振幅(%), lb, fm, zs, sjl, zdf60, zdfnc }`;
- * - **`v` is 万手, not the 手 the vendor docx table states.** Verified live on
- *   2026-12-06 for 600519.SH: `v = 5.75`, `cje = 8_658_151_399` 元 at ≈1506 元
- *   ⇒ ≈5.75 million 股, and Fuyao's snapshot for the same session reported
- *   5_751_546 股. The endpoint multiplies by 1_000_000; see
- *   `docs/subsystems/biying.md` for the cross-check and re-verification rule;
+ * - volume is checked against turnover; see snapshotShares.
  * - the payload carries **no security name**; this endpoint never invents one.
- *   It also carries no symbol, so `symbol` is recovered from the request URL
- *   when the transport exposes it (omitted rather than guessed otherwise).
+ *   The validated request supplies the symbol, not the response URL.
  *
  * Normalised shape: `{ symbol?, price, prevClose, change, changePercent, open,
  * high, low, volume, amount, turnoverRate?, amplitude?, pe?, pb?, marketCap?,
@@ -40,32 +34,39 @@ import { expectRecord, RESEARCH_USER_AGENT, toFiniteNumber, toTrimmedString } fr
  * like `cn.quote.sina` — never splice them onto a forward-adjusted history
  * without checking `usedId`.
  *
- * This endpoint declares no `fallbacks`: a fallback would re-root the
- * `quote.snapshot.cn` resolution order and could make Biying the default
- * primary, which the integration deliberately avoids until it has a longer
- * probe history. `VENDOR_PRIORITY=biying` (or a tier pin) is the explicit
- * opt-in.
+ * Quote order is resolved by the capability layer, not by endpoint-local fallbacks.
  */
 
 export const BIYING_QUOTE_PATH = "/hsrl/ssjy";
 export const BIYING_QUOTE_URL = `${BIYING_BASE_URL}${BIYING_QUOTE_PATH}`;
 export const BIYING_QUOTE_ENDPOINT_ID = "cn.equity.quote_biying";
 
-const CLOCK_TIME = /^\d{2}:\d{2}:\d{2}$/;
+/** Historical snapshots used 万手, official examples use 手. Only accept a unique
+ * unit consistent with the turnover scale; never estimate shares from price. */
+export function snapshotShares(units: number | undefined, amount: number, price: number) {
+  if (units === undefined || units < 0 || amount < 0 || !(price > 0)) return undefined;
+  if (units === 0 && amount === 0) return 0;
+  const candidates = [100, BIYING_QUOTE_VOLUME_MULTIPLIER]
+    .map((m) => Math.round(units * m))
+    .filter(
+      (n) =>
+        Number.isSafeInteger(n) &&
+        n > 0 &&
+        amount / (n * price) >= 0.5 &&
+        amount / (n * price) <= 2,
+    );
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 /** Vendor clock cell: `2026-12-04 15:35:03` (space separator, verified). */
 const VENDOR_CLOCK = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/;
 
 const params = z.object({
-  symbol: z
-    .string()
-    .regex(
-      /^\d{6}(?:\.(?:SH|SZ|BJ))?$/i,
-      'symbol must look like "600519", "600519.SH" or "000001.SZ"',
-    ),
+  symbol: biyingStockSymbol,
 });
 
 const response = z.object({
-  /** Recovered from the request URL when the transport exposes it; never invented. */
+  /** Validated request symbol. */
   symbol: z.string().min(1).optional(),
   /** Latest trade price (raw, CNY). */
   price: z.number().nonnegative(),
@@ -104,7 +105,7 @@ const response = z.object({
 
 export type BiyingQuote = z.infer<typeof response>;
 
-/** `read` output: the vendor object plus the symbol recovered from the URL. */
+/** `read` output: the vendor object plus the validated request symbol. */
 export interface BiyingQuoteBody {
   symbol?: string;
   /** Raw vendor object (validated by `parse`). */
@@ -167,7 +168,7 @@ export function parseBiyingQuote(raw: unknown): BiyingQuote {
       `${BIYING_QUOTE_ENDPOINT_ID} snapshot has non-numeric fields: ${missing.join(", ")}`,
     );
   }
-  const [price, prevClose, open, high, low, lotsWan, amount] = required as [
+  const [price, prevClose, open, high, low, units, amount] = required as [
     number,
     number,
     number,
@@ -177,6 +178,8 @@ export function parseBiyingQuote(raw: unknown): BiyingQuote {
     number,
   ];
 
+  const volume = snapshotShares(units, amount, price);
+  if (volume === undefined) throw new Error("Unverifiable quote volume");
   const rawChange = toFiniteNumber(quote.ud);
   const change = rawChange ?? price - prevClose;
   const rawPercent = toFiniteNumber(quote.pc);
@@ -200,8 +203,8 @@ export function parseBiyingQuote(raw: unknown): BiyingQuote {
     open,
     high,
     low,
-    volume: Math.max(0, Math.round(lotsWan * BIYING_QUOTE_VOLUME_MULTIPLIER)),
-    amount: Math.max(0, amount),
+    volume,
+    amount,
     ...(turnoverRate === undefined || turnoverRate < 0 ? {} : { turnoverRate: turnoverRate / 100 }),
     ...(amplitude === undefined || amplitude < 0 ? {} : { amplitude: amplitude / 100 }),
     ...(pe === undefined ? {} : { pe }),
@@ -212,12 +215,6 @@ export function parseBiyingQuote(raw: unknown): BiyingQuote {
     ...(clock.time === undefined ? {} : { time: clock.time }),
     ...(clock.timestamp === undefined ? {} : { timestamp: clock.timestamp }),
   };
-}
-
-async function readBiyingQuote(fetchResponse: FetchResponseLike): Promise<BiyingQuoteBody> {
-  const payload = await fetchResponse.json();
-  const symbol = biyingSymbolFromResponseUrl(fetchResponse);
-  return symbol === undefined ? { payload } : { symbol, payload };
 }
 
 export type CreateBiyingQuoteEndpointOptions = BiyingCredentialOptions;
@@ -251,24 +248,23 @@ export function createBiyingQuoteEndpoint(
     capability: "quote.snapshot.cn",
     vendor: "biying",
     notes:
-      "必盈数据实时交易（licence 在 URL 路径：/hsrl/ssjy/{code}.{market}/{licence}，不在 header；本层不打印 URL）。" +
+      "必盈数据实时交易（licence 在 URL 路径：/hsrl/ssjy/{code}/{licence}，不在 header；本层不打印 URL）。" +
       "响应是裸 JSON 对象：p/o/h/l/yc/cje/ud/pc/hs/pe/sz/lt/sjl/zf/t。" +
-      "**v 单位实测为万手（×1,000,000→股），厂商 docx 表格写的是手**：2026-12-06 实测 600519.SH v=5.75、cje=8,658,151,399 元、现价 1513 元 → cje/均价≈5.75M 股，与 Fuyao 同场快照 5,751,546 股一致；若厂商修正文档需复核乘数。" +
-      "pc 是百分数 → changePercent=pc/100（比率口径）；ud 缺失时用 p-yc 推导；hs/zf 同样 /100 归一化为比率；sz/lt 为总/流通市值（元）；不返回中文名，本端点不伪造 name；symbol 从请求 URL 回填（无 URL 的 transport 则省略，不猜）。" +
+      "成交额与价格交叉校验 v 的手/万手口径，冲突时不可用。" +
+      "pc、hs、zf 除以 100 归一为比率；sz/lt 为总/流通市值（元）；symbol 取自校验后的请求参数，非上游回显。" +
       "t='YYYY-MM-DD HH:mm:ss'（交易所本地）→ date/time + timestamp（ISO UTC，+08:00 解析）。" +
-      "不复权：除权日前后不能直接拼历史前复权序列。未知/停牌代码若以 200+{code} 返回则按 404→upstream_blocked 等映射；HTTP 非 200 由 executeEndpoint 分类。" +
-      "不带 fallbacks：声明 fallback 会改变 quote.snapshot.cn 解析顺序；默认主源仍是 cn.quote.sina，用 VENDOR_PRIORITY=biying 切换。",
+      "不复权：除权日前后不能直接拼历史前复权序列。实际来源取决于能力链配置。",
     buildRequest: (values) => {
       const key = requireBiyingKey(resolveKey, BIYING_QUOTE_ENDPOINT_ID);
       return {
-        url: `${BIYING_QUOTE_URL}/${toBiyingCode(String(values.symbol))}/${key}`,
+        url: `${BIYING_QUOTE_URL}/${toBiyingCode(String(values.symbol)).slice(0, 6)}/${key}`,
         headers: {
           Accept: "application/json",
           "User-Agent": RESEARCH_USER_AGENT,
         },
       };
     },
-    read: readBiyingQuote,
+    read: async (r, p) => ({ payload: await r.json(), symbol: toBiyingCode(String(p.symbol)) }),
     parse: parseBiyingQuote,
   });
 }

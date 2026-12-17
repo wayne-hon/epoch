@@ -36,6 +36,25 @@ export function resolveCosts(overrides?: Partial<CostModel>): CostModel {
 
 export type Side = "buy" | "sell";
 
+/** Cash fees only. Slippage and impact belong in the execution price, not here. */
+export function cashFee(side: Side, notional: number, costs: CostModel) {
+  if (notional <= 0) return 0;
+  return (
+    Math.max(costs.minCommission, (notional * costs.commissionBps) / 10000) +
+    (notional * (costs.transferFeeBps + (side === "sell" ? costs.stampDutyBps : 0))) / 10000
+  );
+}
+
+/** Solve both branches of the minimum-commission schedule before rounding down. */
+export function affordableShares(budget: number, price: number, lot: number, costs: CostModel) {
+  if (!(budget > 0 && price > 0 && lot > 0)) return 0;
+  const max = Math.min(
+    (budget - costs.minCommission) / (1 + costs.transferFeeBps / 10000),
+    budget / (1 + (costs.commissionBps + costs.transferFeeBps) / 10000),
+  );
+  return Math.max(0, Math.floor(max / (price * lot)) * lot);
+}
+
 /**
  * A limit-up open cannot be bought and a limit-down open cannot be sold: the
  * order book is one-sided. The tolerance absorbs float noise.

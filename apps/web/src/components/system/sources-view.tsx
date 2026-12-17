@@ -6,6 +6,8 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, RefreshCw, Search } from "l
 import { useMemo, useState } from "react";
 import { apiError, client } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { EventBoard } from "../agent/event-board";
+import { FeedCalendar } from "../agent/feed-calendar";
 import { CoverageCard } from "./coverage-card";
 import { CoverageGroupsCard } from "./coverage-groups-card";
 import { VendorLimitsCard } from "./vendor-limits-card";
@@ -103,7 +105,8 @@ const VENDOR_PREVIEW = 6;
 
 export function SourcesView() {
   const { t, locale } = useI18n();
-  const overview = useQuery(overviewQuery);
+  const [detail, show] = useState<"calendar" | "events" | null>(null);
+  const overview = useQuery({ ...overviewQuery, enabled: !detail });
   const [view, setView] = useState<"vendor" | "capability">("vendor");
   const [search, setSearch] = useState("");
   const [expandedVendors, setExpandedVendors] = useState<ReadonlySet<string>>(new Set());
@@ -128,6 +131,13 @@ export function SourcesView() {
     term.length === 0 || value?.toLowerCase().includes(term) === true;
 
   const priorityIds = data?.vendorPriority ?? [];
+  const titles = useMemo(
+    () =>
+      new Map(
+        data?.capabilities.flatMap((c) => c.endpoints.map((e) => [e.endpointId, e.title] as const)),
+      ),
+    [data],
+  );
   const orderedVendors = useMemo(() => {
     if (data === undefined) return [];
     return [
@@ -139,19 +149,14 @@ export function SourcesView() {
   }, [data, priorityIds.join(",")]);
 
   const visibleVendors = useMemo(() => {
-    return orderedVendors.filter((vendor) => {
-      if (term.length === 0) return true;
-      return (
-        matches(vendor.id) ||
-        matches(vendor.name) ||
-        vendor.capabilities.some(
-          (capability) =>
-            matches(capability.id) ||
-            capability.endpointIds.some((endpointId) => matches(endpointId)),
-        )
+    return orderedVendors.flatMap((vendor) => {
+      if (!term || matches(vendor.id) || matches(vendor.name)) return [vendor];
+      const capabilities = vendor.capabilities.filter(
+        (c) => matches(c.id) || c.endpointIds.some((id) => matches(id) || matches(titles.get(id))),
       );
+      return capabilities.length ? [{ ...vendor, capabilities }] : [];
     });
-  }, [orderedVendors, term]);
+  }, [orderedVendors, term, titles]);
 
   const visibleCapabilities = useMemo(() => {
     return (data?.capabilities ?? [])
@@ -161,7 +166,11 @@ export function SourcesView() {
           matches(capability.id) ||
           matches(capability.primary) ||
           capability.endpoints.some(
-            (row) => matches(row.endpointId) || matches(row.vendor) || matches(row.vendorName),
+            (row) =>
+              matches(row.endpointId) ||
+              matches(row.title) ||
+              matches(row.vendor) ||
+              matches(row.vendorName),
           )
         );
       })
@@ -197,6 +206,20 @@ export function SourcesView() {
     });
   };
 
+  if (detail)
+    return (
+      <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-8">
+        <button
+          type="button"
+          aria-label={t("agent.feeds.back")}
+          className="text-xs text-accent"
+          onClick={() => show(null)}
+        >
+          ← {t("agent.feeds.back")}
+        </button>
+        {detail === "calendar" ? <FeedCalendar /> : <EventBoard view="events" />}
+      </div>
+    );
   if (overview.isError) {
     return (
       <Card className="p-4 text-[11px] text-down">
@@ -215,6 +238,12 @@ export function SourcesView() {
           <h1 className="text-[15px] font-semibold text-foreground">{t("sources.title")}</h1>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" className="text-xs text-accent" onClick={() => show("calendar")}>
+            {t("agent.feeds.calendar")}
+          </button>
+          <button type="button" className="text-xs text-accent" onClick={() => show("events")}>
+            {t("agent.feeds.trace")}
+          </button>
           {data === undefined ? null : (
             <span className="num text-[10px] text-faint">
               {t("sources.generatedAt", {
@@ -366,13 +395,17 @@ export function SourcesView() {
                     })}
                   </span>
                 </CardHeader>
-                <div className="flex flex-col divide-y divide-border/40">
+                <div className="flex max-h-96 flex-col divide-y divide-border/40 overflow-y-auto">
                   {shown.map((capability) => (
                     <div
                       key={capability.id}
                       className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-3 py-1.5"
                     >
-                      <span className="num text-[10px] text-muted">{capability.id}</span>
+                      <span className="text-[11px] text-muted" title={capability.id}>
+                        {capability.endpointIds.length === 1
+                          ? (titles.get(capability.endpointIds[0]!) ?? capability.id)
+                          : capability.id}
+                      </span>
                       <span className="flex min-w-0 flex-wrap gap-1">
                         {capability.endpointIds.map((endpointId) => (
                           <span

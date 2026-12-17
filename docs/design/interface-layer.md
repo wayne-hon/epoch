@@ -1,10 +1,14 @@
 # 数据源接口层规范
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`packages/datasource/src/{definition,registry,execute,probe,client,catalog,host-policy}.ts`、`apps/api/src/routes/datasource.ts`
+> 依据：[注册表](../../packages/datasource/src/registry.ts) · [执行器](../../packages/datasource/src/execute.ts) · [端点定义](../../packages/datasource/src/definition.ts) · [运行实例](../../apps/api/src/datasource/client.ts) · [接口路由](../../apps/api/src/routes/datasource.ts) · [执行观测](../../packages/datasource/src/feed-attempt.ts)
 
 ## 结论 / 契约
 
 **先注册、再探测、按 tier 放行；业务代码不允许直接 `fetch` 任意上游 URL。** 接口层把“上游函数”变成声明式数据（元数据 + zod 契约 + 一个纯函数 `buildRequest`），执行只发生在白名单注册表内。
+
+[必盈接入](../subsystems/biying.md)区分已归一化的业务能力与按文档编号登记的原始产品。后者走同一注册、校验、限流、缓存及权限入口，但不参加常规探测，不做标准能力的自动回退。
+
+[系统轨迹](../subsystems/agent-automations.md#数据日历与系统轨迹)在执行器而非页面打点，覆盖 API 与已绑定的系统采集进程所有供应商；记录端点、文档分支、触发方式、耗时、返回行数、HTTP 状态和受控结果码。每次回退独立计数，缓存命中与在途合流不增加上游次数；未出站的执行拒绝只有错误分类，没有 HTTP 状态。未绑定账本的独立 CLI 或绕过执行器的调用不在范围内。
 
 三条结构性契约：
 
@@ -61,6 +65,8 @@
 
 ### 2.3 执行路径与缓存
 
+API 内业务默认使用同一个 `marketData`，同入口同参数共享在途请求、缓存与主机治理。测试仍可注入隔离实例。`read` 接收响应与已验证参数，日期和请求标的无需从含密钥的 URL 提取。主机租约与中止信号覆盖响应体读取，归一化并通过响应契约后才计成功；付费接口不透传底层传输异常。厂商拒绝和限流计入熔断，排队请求发出前复查预算与熔断。验证：`pnpm --filter @epoch/datasource test`。
+
 ```text
 client.run(names)
   → 是已注册 endpoint id：按该定义执行
@@ -93,32 +99,13 @@ client.run(names)
 - 失败的接口只采样一次，不重试轰炸——重试 WAF 封禁会升级封禁；探测失败本身不是异常退出条件，一个坏接口不能终止整轮探测。
 - 推荐等级只是“建议”：写入 registry 必须是一次显式的 `setEndpointTier` / `applyTierOverrides`。
 
-### 2.5 tier 持久化与优先级
+### 执行策略由谁决定
 
-优先级固定为：**人工 pin > 探针报告覆盖 > 代码默认**。
+- [供应商解析](vendor-abstraction.md) 决定候选端点；[等级策略](../operations/tier-policy.md) 解释人工约束和探针建议的优先级。
+- [接口降级](../subsystems/interface-fallback.md) 规定可重试的错误类型和尝试记录。调用方取消、请求参数或定义错误不能靠换源解决。
+- [主机治理](../operations/host-politeness.md) 跨端点约束同一主机的预算和熔断。[探针排障](../operations/probe-operations.md) 描述运行与恢复步骤。
 
-- 人工 pin 文件 `config/tier-pins.json`（`loadTierPins` + `applyTierPins`）表达“明确不可用/必须保守”，其 id 在 `applyTierOverrides` 中被跳过（`skipped: "pinned"`），过期报告无法自动解除人工降级。
-- 探针报告 `interfaces[].recommendedTier` 是覆盖来源；只有 `DATASOURCE_APPLY_TIERS=1` 时启动阶段才应用（`loadTierOverrides` + `applyTierOverrides`），隐式改运行期等级不可接受。
-- 应用策略 `DATASOURCE_TIER_POLICY`：`all` / `downgrade-only` / `upgrade-only`；启动应用与定时 sweep 默认 `downgrade-only`——报告可以降级，不能悄悄升级。
-- 每次应用都产出 `applied` / `suppressed` / `skipped` 三类明细，作为“tier 变更可审计”的最低要求。详见 [tier 策略](../operations/tier-policy.md)。
-
-### 2.6 降级链
-
-- endpoint 通过 `fallbacks: string[]` 声明备胎顺序；链在**发请求前**先展开，循环、缺失 id、超过 8 个成员都以 `invalid_definition` 拒绝。
-- 可降级错误集合：`blocked_endpoint`、`network_error`、`timeout`、`http_error`、`rate_limited`、`upstream_blocked`、`host_blocked`、`decode_error`、`schema_error`。`invalid_params` / `invalid_request` / `aborted` / `no_transport` 不降级——调用方错误或取消再打一次上游没有意义。
-- 主源本身 `blocked`：不会被请求，记录为 `blocked_endpoint` 后继续试备胎；`blocked` 的**备胎**仍会被请求（备胎的定义就是最后手段）。
-- 结果必须携带 `usedId`、`degraded`、`attempts`（逐次 `{id, errorCode, latencyMs}`）；失败时抛 `EndpointChainError`，保留主源分类并带完整尝试轨迹。详见 [接口降级](../subsystems/interface-fallback.md)。
-
-### 2.7 限速与主机治理
-
-`HostGovernor` 把“礼貌”变成请求的前置条件，而不是事后解释：
-
-- 每主机策略：最小请求间隔、并发上限、抖动、每日预算、熔断（连续阻塞失败 N 次后冷却）。默认单并发、1s 间隔、1000 次/天、3 次阻塞失败后熔断 15 分钟；具体表以 `host-policy.ts` 与 [主机礼貌](../operations/host-politeness.md) 为准。
-- 阻塞信号：HTTP 403/429/501 与 `network_error`/`timeout`；这些会累计熔断计数。熔断打开或预算耗尽时，请求**不会发出**，直接返回 `host_blocked` / `rate_limited`。
-- 429 与 403/501 分类不同：429 是要求降速（`rate_limited`），403/501 是上游拒绝这个客户端（`upstream_blocked`），两者都可触发降级链。
-- 采集与探测共用同一套主机规则，避免“探测很礼貌、业务在猛打”。
-
-### 2.8 审计与 API 面
+### 审计与 API 面
 
 一次运行的可审计字段必须完整：`id`（请求的接口）、`usedId`（实际服务者）、`capability`、`vendor`、`tier`、`probation`、`degraded`、`attempts`、`source`、`cached`、`checkedAt`。管理面 sweep 另外记录 pin/报告的应用结果与失败告警，且不泄露上游 URL、请求头与 admin token。
 
@@ -137,7 +124,7 @@ HTTP 映射：`blocked` 且无备胎 → 403；上游/传输失败 → 502；上
 ## 目录与证据
 
 - **本地目录**是 AKShare docstring 的元数据快照（id/标题/来源 URL/参数/模块），离线解析生成，不做 Python 运行时依赖：[akshare-catalog.json](../../packages/datasource/src/catalog/akshare-catalog.json)，生成脚本 [import-akshare-catalog.mjs](../../scripts/import-akshare-catalog.mjs)，检索入口 `searchCatalog()` / `catalogStats()` / `getCatalogEntry()`。它是“有什么可接”的清单，不是“现在能用”的证据。
-- **可用性证据**只认探针报告：[probe-report.json](../data/probe-report.json)（由 `pnpm --filter @epoch/datasource probe` 生成，API 每次请求从磁盘读取，重跑即可生效）。接口的当前 tier 以注册表和 pin 文件为准，本文不抄写某次探测结论。
+- **可用性证据**只认探针报告：[探针报告与排障](../operations/probe-operations.md)（由 `pnpm --filter @epoch/datasource probe` 生成，API 每次请求从磁盘读取，重跑即可生效）。接口的当前 tier 以注册表和 pin 文件为准，本文不抄写某次探测结论。
 - CI 不联网：测试注入 `fetchImpl` + fixture，只验证契约、链顺序、缓存与错误分类。
 
 ## 边界与非目标

@@ -33,6 +33,7 @@ interface RunCall {
 function createFakeClient(handler: (id: string, params: Record<string, unknown>) => EndpointRun) {
   const calls: RunCall[] = [];
   const client = {
+    resolveCapability: () => ({ primary: DAILY_WINDOW_ENDPOINT }),
     run: async (id: string, params: Record<string, unknown> = {}) => {
       calls.push({ id, params });
       return handler(id, params);
@@ -299,6 +300,20 @@ describe("fetchDailyBarsViaDatasource", () => {
     await expect(
       fetchDailyBarsViaDatasource("600519.SH", FROM_2024, TO_2024, { client }),
     ).rejects.toThrow(/no daily bars/i);
+  });
+
+  it("uses BY for Beijing without asking mainland spares to fill gaps", async () => {
+    const { client, calls } = createFakeClient(() =>
+      runResult("cn.equity.daily_biying", barsPayload(dailyBars("2024-12-01", 2))),
+    );
+    Object.assign(client, { resolveCapability: () => ({ primary: "cn.equity.daily_biying" }) });
+    const result = await fetchDailyBarsViaDatasource("920000.BJ", FROM_2024, TO_2024, { client });
+    expect(calls.map((c) => c.id)).toEqual(["equity.daily.cn"]);
+    expect(result).toMatchObject({
+      degraded: false,
+      incompleteSlices: 1,
+      usedId: "cn.equity.daily_biying",
+    });
   });
 
   it("refuses 北交所 symbols up front (the daily fallbacks cannot serve them)", async () => {

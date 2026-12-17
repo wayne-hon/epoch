@@ -1,5 +1,15 @@
-import type { InstrumentSummary, MarketSessionState } from "@epoch/core";
-import { getMarketSessionStatus } from "@epoch/core";
+import type { InstrumentSummary, LiveKind, LiveSession } from "@epoch/core";
+import { LIVE_INTERVALS, liveSession } from "@epoch/core";
+
+export {
+  isLivePhase,
+  LIVE_INTERVALS,
+  type LiveKind,
+  type LiveSession,
+  liveIntervalMs,
+  liveSession,
+} from "@epoch/core";
+
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
@@ -13,7 +23,7 @@ import { useCallback, useSyncExternalStore } from "react";
  *   API uses. A-share sessions are the only live windows; lunch, after hours,
  *   weekends and exchange holidays all return `false`;
  * - `useMarketSession` exposes that calendar to components through one shared
- *   30 s clock, so a page with five live regions still owns a single timer;
+ *   exchange-minute clock, so a page with five live regions still owns a single timer;
  * - `useDocumentVisible` pauses every live query while the tab is hidden and
  *   lets it refetch the moment the tab comes back;
  * - `liveBadgeState` decides the 实时 / 数据延迟 / 已收盘 badge from the payload's
@@ -25,92 +35,11 @@ import { useCallback, useSyncExternalStore } from "react";
  *   overview queries.
  */
 
-/** Widgets that can refresh. Each kind maps to its own cadence. */
-export type LiveKind =
-  | "quote"
-  | "depth"
-  | "overview"
-  | "index"
-  | "intraday"
-  | "minute-bars"
-  | "boards"
-  | "pools";
-
-/**
- * Polling cadence per widget while the session is live.
- *
- * `quote`/`depth` are the only 2 s surfaces: the price header and the five-level
- * book are what a trader watches tick by tick. The overview (indices + featured
- * watchlist) is 5 s, today's intraday tape 15 s, and the heavier aggregates
- * (minute bars, board snapshots, pools) 30 s — pools carry a 60 s server cache,
- * so a 30 s client cadence never hits a cold upstream.
- */
-export const LIVE_INTERVALS: Readonly<Record<LiveKind, number>> = {
-  quote: 2_000,
-  depth: 2_000,
-  overview: 5_000,
-  index: 5_000,
-  intraday: 15_000,
-  "minute-bars": 30_000,
-  boards: 30_000,
-  pools: 30_000,
-};
-
 /** An `asOf` older than this during a live session renders 「数据延迟」. */
 export const LIVE_DELAY_THRESHOLD_MS = 60_000;
 
 /** How often the shared session clock re-reads the exchange calendar. */
-export const SESSION_TICK_MS = 30_000;
-
-/** The call auction starts 09:15 (Shanghai); before it a `pre` phase is not live. */
-const PRE_OPEN_AUCTION_START_MINUTES = 9 * 60 + 15;
-
-/** Session as the live layer needs it: phase plus a "should we poll?" flag. */
-export interface LiveSession {
-  status: MarketSessionState;
-  /** True inside continuous trading and the 09:15–09:30 call auction. */
-  live: boolean;
-  /** Exchange-local wall clock, `HH:MM`. */
-  localTime: string;
-  nextEventAt: string | null;
-}
-
-function minutesOfDay(clock: string): number {
-  const [hour = "0", minute = "0"] = clock.split(":");
-  return Number(hour) * 60 + Number(minute);
-}
-
-/**
- * `pre` on a trading day covers everything before the 09:30 open, including the
- * overnight hours; the call auction only starts at 09:15, so polling starts
- * there instead of at midnight. `open` is authoritative in every market (crypto
- * is `alwaysOpen`, so it stays live around the clock).
- */
-export function isLivePhase(status: MarketSessionState, localTime: string): boolean {
-  if (status === "open") return true;
-  if (status !== "pre") return false;
-  return minutesOfDay(localTime) >= PRE_OPEN_AUCTION_START_MINUTES;
-}
-
-/** Reads the exchange calendar for `market` as a live-layer session. */
-export function liveSession(market = "cn", now = new Date()): LiveSession {
-  const status = getMarketSessionStatus(market, now);
-  return {
-    status: status.status,
-    live: isLivePhase(status.status, status.localTime),
-    localTime: status.localTime,
-    nextEventAt: status.nextEventAt,
-  };
-}
-
-/**
- * Cadence for one widget right now: a number of milliseconds while the market
- * is live, `false` when it is not. Callers pass this straight into TanStack
- * Query's `refetchInterval`, so a closed market schedules nothing at all.
- */
-export function liveIntervalMs(market: string, kind: LiveKind, now = new Date()): number | false {
-  return liveSession(market, now).live ? LIVE_INTERVALS[kind] : false;
-}
+export const SESSION_TICK_MS = 60_000;
 
 /* -------------------------------------------------------------------------- */
 /* Live badge                                                                  */
@@ -196,12 +125,19 @@ function ensureSessionTimer(): void {
   // `window` does not exist during SSR (nor in the Node test environment), and
   // the snapshot is only read on the client, so there is nothing to tick there.
   if (typeof window === "undefined" || sessionTimer !== null) return;
-  sessionTimer = window.setInterval(refreshSessions, SESSION_TICK_MS);
+  sessionTimer = window.setTimeout(
+    () => {
+      sessionTimer = null;
+      refreshSessions();
+      if (sessionListeners.size) ensureSessionTimer();
+    },
+    SESSION_TICK_MS - (Date.now() % SESSION_TICK_MS),
+  );
 }
 
 function stopSessionTimerIfIdle(): void {
   if (sessionListeners.size > 0 || sessionTimer === null) return;
-  clearInterval(sessionTimer);
+  clearTimeout(sessionTimer);
   sessionTimer = null;
 }
 
@@ -225,7 +161,10 @@ export function subscribeMarketSession(market: string, listener: Listener): () =
   ensureSessionTimer();
   return () => {
     listeners?.delete(listener);
-    if (listeners && listeners.size === 0) sessionListeners.delete(market);
+    if (listeners && listeners.size === 0) {
+      sessionListeners.delete(market);
+      sessionSnapshots.delete(market);
+    }
     stopSessionTimerIfIdle();
   };
 }
@@ -261,6 +200,7 @@ function currentDocument(): Document | null {
 }
 
 function handleVisibilityChange(): void {
+  refreshSessions();
   for (const listener of [...visibilityListeners]) listener();
 }
 
@@ -344,6 +284,9 @@ export interface QuoteSnapshot {
   symbol: string;
   price: number;
   prevClose?: number;
+  open?: number;
+  high?: number;
+  low?: number;
   change?: number;
   changePercent?: number;
   /** Shares (股), same unit as the rest of the API. */
@@ -383,6 +326,10 @@ function parseQuoteRow(value: unknown): QuoteSnapshot | null {
   const price = finiteNumber(value.price);
   if (!symbol || price === null || price <= 0) return null;
   const row: QuoteSnapshot = { symbol, price };
+  for (const field of ["open", "high", "low"] as const) {
+    const n = finiteNumber(value[field]);
+    if (n !== null && n > 0) row[field] = n;
+  }
   const prevClose = finiteNumber(value.prevClose);
   if (prevClose !== null && prevClose > 0) row.prevClose = prevClose;
   const change = finiteNumber(value.change);
@@ -454,7 +401,7 @@ export function mergeQuote(instrument: InstrumentSummary, quote: QuoteSnapshot):
       change,
       changePercent,
       volume: quote.volume ?? instrument.quote.volume,
-      updatedAt: instrument.quote.updatedAt,
+      updatedAt: parseAsOf(quote.time) !== null ? quote.time! : instrument.quote.updatedAt,
     },
   };
 }

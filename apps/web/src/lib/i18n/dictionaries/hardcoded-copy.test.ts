@@ -8,16 +8,13 @@ import { describe, expect, it } from "vitest";
  *
  * Every user-visible string lives in the dictionaries, so a Chinese literal — or
  * an English sentence written straight into JSX — means someone bypassed `t()`.
- * Comments are documentation, not copy, so they are stripped first. The two
- * allow-listed files carry data that is deliberately not translated (language
- * endonyms and the API's own Chinese gate-check labels, which are mapped onto
- * dictionary keys), and brand names are proper nouns, not copy.
+ * Comments are documentation, not copy, so they are stripped first. Only language endonyms and proper brand names
+ * are intentionally displayed without translation.
  */
 const COMPONENTS = fileURLToPath(new URL("../../../components/", import.meta.url));
 
 const ALLOWED: Record<string, string> = {
   "layout/preferences-menu.tsx": "language endonyms are shown in their own script",
-  "paper/format.ts": "maps the API's Chinese gate-check labels onto dictionary keys",
 };
 
 const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;

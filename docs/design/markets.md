@@ -1,12 +1,13 @@
 # 市场模块设计
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`packages/core/src/markets/`、`packages/core/src/market/`
+> 依据：[`markets`](../../packages/core/src/markets) · [`market`](../../packages/core/src/market)
 
 ## 结论 / 契约
 
+A 股交易日校验需区分交易所休市日与普通工作日。对存量补缺先交叉核对沪深主要指数交易日期；例如 2026-02-23 不能作为开市日生成 K 线。
+
 市场不是硬编码在页面里的枚举，而是一个可注册的 `MarketModule`：提供定义、交易日历、交易规则和标的目录，
-API、种子、Agent 工具与 UI 都从注册表读取。新增美股、港股、加密或任何新市场，只需新增模块并注册，
-不需要改路由、schema 或页面。
+市场注册是起点。新增市场还要检查接口枚举、交易日历、工具筛选时区和前端字典；没有对应能力的模块必须明确降级。
 
 ```ts
 interface MarketModule {
@@ -80,6 +81,8 @@ export const marketRegistry = new MarketRegistry()
 | T+1      | 模块声明 `tPlusOne: true`；回测在次日开盘执行，不会日内往返 |
 | 日历     | 2022–2026 主要休市日；周末自动排除                          |
 | 时区     | 会话状态通过 `Intl.DateTimeFormat` 按交易所时区计算         |
+
+`@epoch/core` 统一导出 `isMarketTradingDay`、`marketTradingDays` 和 `nextTradingDay`。交易日键用 UTC 零点表示当地日历日；是否已收盘另看交易所时钟。短线跨日验证取紧邻交易日，不跳到下一根有数据的日线。用市场模块交易日测试与 `src/agent/attention.test.ts` 验证周末和缺日；超出已登记休市日年份不能当作权威日历。
 
 ### 合成数据口径
 

@@ -61,11 +61,11 @@ export function UserMenu() {
           </div>
           <div className="my-1 h-px bg-border/70" />
           <Link
-            href="/research"
+            href="/agent"
             onClick={() => setOpen(false)}
             className="flex items-center gap-2 rounded-md px-2.5 py-2 text-xs text-muted transition-colors hover:bg-panel hover:text-foreground"
           >
-            <Settings2 className="size-3.5" /> {t("common.researchWorkbench")}
+            <Settings2 className="size-3.5" /> {t("nav.agent")}
           </Link>
           <button
             type="button"

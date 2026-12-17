@@ -8,22 +8,28 @@ import type {
   ToolResultMessage,
   UserMessage,
 } from "@epoch/agent";
-import { cn } from "@epoch/ui";
 import { Sparkles } from "lucide-react";
 import { useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import type { LiveToolRun } from "@/lib/agent";
 import { useI18n } from "@/lib/i18n";
+import { Markdown } from "../markdown";
 import { ToolCard } from "./tool-card";
 
 interface MessageListProps {
+  onAnswer?: (answer: string) => void;
+  tools?: string[];
   messages: AgentMessage[];
   streaming: AssistantMessage | null;
   liveRuns: Record<string, LiveToolRun>;
 }
 
-export function MessageList({ messages, streaming, liveRuns }: MessageListProps) {
+export function MessageList({
+  messages,
+  streaming,
+  liveRuns,
+  onAnswer,
+  tools = [],
+}: MessageListProps) {
   const results = useMemo(() => {
     const map = new Map<string, ToolResultMessage>();
     for (const message of messages) {
@@ -47,6 +53,13 @@ export function MessageList({ messages, streaming, liveRuns }: MessageListProps)
               <AssistantBlock
                 key={message.id}
                 message={message}
+                onAnswer={tools.includes("ask_user") ? onAnswer : undefined}
+                onResearch={
+                  tools.includes("get_candles") && tools.includes("get_indicators")
+                    ? onAnswer
+                    : undefined
+                }
+                latest={message === visible.at(-1)}
                 results={results}
                 liveRuns={liveRuns}
               />
@@ -76,12 +89,18 @@ function UserBubble({ message }: { message: UserMessage }) {
 }
 
 function AssistantBlock({
+  latest,
+  onAnswer,
+  onResearch,
   message,
   results,
   liveRuns,
   streaming,
 }: {
   message: AssistantMessage;
+  latest?: boolean;
+  onAnswer?: (answer: string) => void;
+  onResearch?: (answer: string) => void;
   results: Map<string, ToolResultMessage>;
   liveRuns: Record<string, LiveToolRun>;
   streaming?: boolean;
@@ -129,6 +148,8 @@ function AssistantBlock({
                 <ToolCard
                   key={part.id}
                   call={part}
+                  onAnswer={latest ? onAnswer : undefined}
+                  onResearch={onResearch}
                   result={results.get(part.id)}
                   live={liveRuns[part.id]}
                 />
@@ -182,45 +203,5 @@ function SummaryCard({ message }: { message: SummaryMessage }) {
         {message.summary}
       </p>
     </details>
-  );
-}
-
-function Markdown({ children }: { children: string }) {
-  return (
-    <div
-      className={cn(
-        "text-sm leading-relaxed text-foreground/90",
-        "[&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
-        "[&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5",
-        "[&_li]:my-0.5 [&_li]:pl-0.5",
-        "[&_strong]:font-semibold [&_strong]:text-foreground",
-        "[&_em]:text-foreground/80",
-        "[&_a]:text-accent [&_a]:underline [&_a]:underline-offset-2",
-        "[&_h1]:mt-4 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:text-foreground",
-        "[&_h2]:mt-4 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:text-foreground",
-        "[&_h3]:mt-3 [&_h3]:text-sm [&_h3]:font-medium [&_h3]:text-foreground",
-        "[&_code]:rounded [&_code]:bg-panel [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em]",
-        "[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-background/60 [&_pre]:p-3",
-        "[&_pre_code]:bg-transparent [&_pre_code]:p-0",
-        "[&_table]:my-3 [&_table]:w-full [&_table]:text-xs",
-        "[&_th]:border-b [&_th]:border-border [&_th]:px-2 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium",
-        "[&_td]:border-b [&_td]:border-border/50 [&_td]:px-2 [&_td]:py-1.5",
-        "[&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted",
-        "[&_hr]:my-4 [&_hr]:border-border/60",
-      )}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children: label }) => (
-            <a href={href} target="_blank" rel="noreferrer">
-              {label}
-            </a>
-          ),
-        }}
-      >
-        {children}
-      </ReactMarkdown>
-    </div>
   );
 }

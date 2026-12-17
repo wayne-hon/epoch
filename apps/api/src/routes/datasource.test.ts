@@ -10,12 +10,13 @@ import {
   EndpointRegistry,
   type FetchLike,
   type FetchResponseLike,
+  isSupplemental,
   type ProbeResult,
   registerBuiltinEndpoints,
 } from "@epoch/datasource";
 import { createDatabase, type DatabaseHandle } from "@epoch/db";
 import pino from "pino";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../app";
 import { TtlCache } from "../lib/cache";
 import {
@@ -465,10 +466,12 @@ describe("GET /api/v1/datasource/probes", () => {
     expect(body.interfaces).toEqual([]);
   });
 
-  it("falls back to the committed docs/reviews report when no path is configured", async () => {
-    // Exercises the default resolution (repo root marker + docs/reviews path).
+  it("uses the environment report when there is no injected report path", async () => {
     configureDatasource({ client, probeReportPath: null });
-    const response = await app.request("/api/v1/datasource/probes");
+    vi.stubEnv("DATASOURCE_PROBE_REPORT", reportPath);
+    const response = await Promise.resolve(app.request("/api/v1/datasource/probes")).finally(() =>
+      vi.unstubAllEnvs(),
+    );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       generatedAt: string | null;
@@ -587,8 +590,8 @@ describe("POST /api/v1/datasource/probes/run", () => {
     expect(((await wrong.json()) as ErrorBody).error.code).toBe("UNAUTHORIZED");
   });
 
-  it("sweeps every registered interface and returns the in-process tier decisions", async () => {
-    const catalogSize = builtinEndpoints.length;
+  it("sweeps routine interfaces only and returns the in-process tier decisions", async () => {
+    const catalogSize = builtinEndpoints.filter((e) => !isSupplemental(e.id)).length;
     const seen = { ids: [] as string[], samples: [] as number[] };
     const runner: DatasourceProbeRunner = async (definitions, options) => {
       seen.ids = definitions.map((definition) => definition.id);

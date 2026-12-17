@@ -32,7 +32,11 @@ import {
   MinuteBarsQuerySchema,
   SymbolParamsSchema,
 } from "../contracts";
-import { type AuctionLivePhase, auctionLivePhaseAt } from "../services/auction-live-window";
+import {
+  type AuctionLivePhase,
+  auctionLivePhaseAt,
+  validAuctionMatch,
+} from "../services/auction-live-window";
 import { buildIndicatorSeries } from "../services/indicators";
 import {
   getInstrumentProfile,
@@ -83,7 +87,7 @@ const profileRoute = createRoute({
   tags: ["instruments"],
   summary: "Aggregated symbol profile (identity, quote, valuations, disclosures)",
   description:
-    'One-round-trip aggregate for the symbol detail page. Returns `instrument` (from the instruments row), `quote` (interface layer `cn.quote.sina`, 2s TTL), `history` (latest 250 stored daily bars: lastClose/changePct/high52w/low52w plus changeYtd when a previous-year base sits inside the window, 60s TTL), `stats` (valuation: marketCap, floatMarketCap, pe, pb, turnoverRate, amplitude and the snapshot clock from the interface layer `cn.equity.quote_biying`; marketCap falls back to shares × price and is tagged `marketCapSource: "derived"`; fields without a source are omitted, never zero-filled), and `announcements` (CNINFO `cn.equity.announcements`, 60s TTL, at most 5). Each block is `{ status: "ok" | "unavailable", data?, note? }`: a failing block degrades on its own and the response stays 200. Announcements degrade with a note when no CNINFO orgId can be derived for the symbol. 全市场覆盖：合法 A 股代码即使不在本地标的池也返回 200，`tracked: false` 表示档案由接口层临时组装（行情/日线/估值来自数据源，档案与公告暂缺）；只有**不是 A 股代码**的符号才是 404。',
+    'One-round-trip aggregate for the symbol detail page. Returns `instrument` (from the instruments row), `quote` (`quote.snapshot.cn` or `quote.snapshot.bse.cn`, with usedId and degraded), `history` (latest 250 stored daily bars: lastClose/changePct/high52w/low52w plus changeYtd when a previous-year base sits inside the window, 60s TTL), `stats` (valuation: marketCap, floatMarketCap, pe, pb, turnoverRate, amplitude and the snapshot clock from the same quote snapshot; marketCap falls back to shares × price and is tagged `marketCapSource: "derived"`; fields without a source are omitted, never zero-filled), and `announcements` (CNINFO `cn.equity.announcements`, 60s TTL, at most 5). Each block is `{ status: "ok" | "unavailable", data?, note? }`: a failing block degrades on its own and the response stays 200. Announcements degrade with a note when no CNINFO orgId can be derived for the symbol. 全市场覆盖：合法 A 股代码即使不在本地标的池也返回 200，`tracked: false` 表示档案由接口层临时组装（行情/日线/估值来自数据源，档案与公告暂缺）；只有**不是 A 股代码**的符号才是 404。',
   operationId: "getInstrumentProfile",
   request: { params: SymbolParamsSchema },
   responses: {
@@ -132,15 +136,6 @@ const INTRADAY_ENDPOINT = "cn.equity.intraday_today";
  */
 const MINUTE_BARS_CAPABILITY = "equity.minute_bars.cn";
 /**
- * Sina's minute endpoint, used directly for one edge case: Biying caps its tail
- * window at 500 bars while the public contract allows 1000. A request beyond
- * Biying's cap is served by the certified Sina feed, whose measured cap is 1000,
- * instead of degrading the whole block with `invalid_params`.
- */
-const MINUTE_BARS_SINA_ENDPOINT = "cn.equity.minute_bars";
-/** Biying's parameter cap on `limit` (tail rows); above it Sina is the only source. */
-const MINUTE_BARS_BIYING_LIMIT = 500;
-/**
  * Interface-layer capability for the five-level A-share order book
  * (`cn.equity.depth_biying`, `probation`, 3s TTL). Missing credentials and
  * non-A-share symbols both resolve to a degradable block.
@@ -148,17 +143,6 @@ const MINUTE_BARS_BIYING_LIMIT = 500;
 const DEPTH_CAPABILITY = "quote.depth.cn";
 /** Per-upstream deadline: a degraded block renders instead of hanging the chart. */
 const INTRADAY_TIMEOUT_MS = 5_000;
-
-/**
- * Minute-bars target for a request.
- *
- * The capability chain is the normal path (so vendor priority is honoured); a
- * tail window longer than Biying can express goes straight to the certified
- * Sina endpoint, whose cap matches the public contract.
- */
-function minuteBarsTarget(limit: number): string {
-  return limit > MINUTE_BARS_BIYING_LIMIT ? MINUTE_BARS_SINA_ENDPOINT : MINUTE_BARS_CAPABILITY;
-}
 
 /** Diagnostic suffix for a degraded intraday block; never leaks URLs. */
 function datasourceNote(label: string, error: unknown): string {
@@ -247,16 +231,18 @@ const LIVE_TICKS_ENDPOINT = "cn.equity.ticks_biying";
 const LIVE_TICKS_TIMEOUT_MS = 6_000;
 
 /**
- * 竞价窗口内的实时报价：直接向厂商拉最新逐笔，返回**未落库**的当前撮合价/量
- * （09:15–09:25 为指示性的最后一笔，09:25 后为撮合结果）。窗口外返回 null，
+ * 只接受当日已发生的撮合；逐笔更新延迟时返回 null，
  * 由落库数据（或上一交易日的回退）接管。失败也返回 null，不影响分时主图。
  */
 async function loadLiveAuction(
   db: Db,
   symbol: string,
   phase: AuctionLivePhase,
+  expectedDate: string,
 ): Promise<import("../contracts").IntradayAuction | null> {
   try {
+    const instrument = await findInstrumentBySymbol(db, symbol);
+    if (instrument?.assetClass !== "equity" || instrument.market !== "cn") return null;
     const run = await resolveInstrumentProfileClient().run(
       LIVE_TICKS_ENDPOINT,
       { symbol },
@@ -271,17 +257,19 @@ async function loadLiveAuction(
       };
     };
     const date = typeof payload.date === "string" ? payload.date : null;
-    const open = payload.auction?.open;
-    const close = payload.auction?.close;
-    if (date === null || (open === undefined && close === undefined)) return null;
+    if (date !== expectedDate) return null;
+    const now = new Date();
+    const open = validAuctionMatch(date, payload.auction?.open?.time, "open", now)
+      ? payload.auction?.open
+      : undefined;
+    const close = validAuctionMatch(date, payload.auction?.close?.time, "close", now)
+      ? payload.auction?.close
+      : undefined;
     if (phase === "open" && open === undefined) return null;
     if (phase === "close" && close === undefined) return null;
 
-    const instrument = await findInstrumentBySymbol(db, symbol);
-    const openBook =
-      instrument === null ? [] : await readAuctionBookSnapshots(db, instrument.id, date, "open");
-    const closeBook =
-      instrument === null ? [] : await readAuctionBookSnapshots(db, instrument.id, date, "close");
+    const openBook = await readAuctionBookSnapshots(db, instrument.id, date, "open");
+    const closeBook = await readAuctionBookSnapshots(db, instrument.id, date, "close");
     return {
       date,
       source: "biying-live",
@@ -321,7 +309,7 @@ async function readStoredAuction(
     // matching progresses, not wait for the 09:31/15:01 capture jobs.
     const phase = auctionLivePhaseAt(new Date());
     if (phase !== null) {
-      const live = await loadLiveAuction(db, symbol, phase);
+      const live = await loadLiveAuction(db, symbol, phase, date);
       if (live !== null) return live;
     }
 
@@ -394,16 +382,22 @@ async function loadMinuteBars(
 ): Promise<MinuteBarsBlock> {
   try {
     const run = await resolveInstrumentProfileClient().run(
-      minuteBarsTarget(limit),
+      MINUTE_BARS_CAPABILITY,
       { symbol, interval, limit },
       { timeoutMs: INTRADAY_TIMEOUT_MS },
     );
     const parsed = MinuteBarsPayloadSchema.safeParse(run.data);
-    if (!parsed.success) {
+    if (
+      !parsed.success ||
+      (parsed.data.symbol && parsed.data.symbol !== symbol) ||
+      parsed.data.interval !== interval
+    ) {
       return { status: "unavailable", note: "Minute bars payload failed validation." };
     }
     return {
       status: "ok",
+      usedId: run.usedId,
+      degraded: run.degraded,
       data: {
         symbol: parsed.data.symbol ?? symbol,
         interval: parsed.data.interval,
@@ -428,7 +422,7 @@ async function loadMinuteBars(
 async function loadDepth(symbol: string): Promise<DepthBlock> {
   try {
     const run = await resolveInstrumentProfileClient().run(
-      DEPTH_CAPABILITY,
+      symbol.endsWith(".BJ") ? "quote.depth.bse.cn" : DEPTH_CAPABILITY,
       { symbol },
       { timeoutMs: INTRADAY_TIMEOUT_MS },
     );
@@ -436,7 +430,7 @@ async function loadDepth(symbol: string): Promise<DepthBlock> {
     if (!parsed.success) {
       return { status: "unavailable", note: "Order book payload failed validation." };
     }
-    return { status: "ok", data: parsed.data };
+    return { status: "ok", usedId: run.usedId, degraded: run.degraded, data: parsed.data };
   } catch (error) {
     return { status: "unavailable", note: datasourceNote("Order book", error) };
   }
@@ -475,7 +469,7 @@ const minuteBarsRoute = createRoute({
   tags: ["instruments"],
   summary: "5/15/30/60-minute OHLCV bars (multi-day look-back)",
   description:
-    'Minute bars from the interface layer capability `equity.minute_bars.cn`: Biying `cn.equity.minute_bars_biying` (history `/{level}/n`, 30s TTL) when its licence is configured, with the certified Sina `cn.equity.minute_bars` (`getKLineData`, `scale=5|15|30|60`) as the declared fallback. `time` is a full ISO-8601 datetime with the `+08:00` exchange offset; `volume` is in 股 and `amount` in 元; prices are unadjusted. `limit` is the tail window (default 240, max 1000): at 5m ≈20.8 trading days, 15m ≈41, 30m ≈83, 60m ≈166. A tail beyond Biying\'s 500-row cap is served by Sina, whose measured cap is 1000. An empty `bars` array is a valid answer; `status: "unavailable"` (with `note`) means no source could serve it and the envelope stays 200.',
+    'Minute bars from the interface layer capability `equity.minute_bars.cn`: Biying `cn.equity.minute_bars_biying` (history `/{level}/n`, 30s TTL) when its licence is configured, with the certified Sina `cn.equity.minute_bars` (`getKLineData`, `scale=5|15|30|60`) as the declared fallback. `time` is a full ISO-8601 datetime with the `+08:00` exchange offset; `volume` is in 股 and `amount` in 元; prices are unadjusted. `limit` is the tail window (default 240, max 1000): at 5m ≈20.8 trading days, 15m ≈41, 30m ≈83, 60m ≈250. An empty `bars` array is a valid answer; `status: "unavailable"` (with `note`) means no source could serve it and the envelope stays 200.',
   operationId: "getInstrumentMinuteBars",
   request: { params: SymbolParamsSchema, query: MinuteBarsQuerySchema },
   responses: {

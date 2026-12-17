@@ -1,5 +1,12 @@
 import type { Candle } from "@epoch/core";
-import { type CostModel, canFill, impactBps, realisedVolatility, tradeCostRate } from "./costs";
+import {
+  affordableShares,
+  type CostModel,
+  canFill,
+  cashFee,
+  impactBps,
+  realisedVolatility,
+} from "./costs";
 
 export interface ExecutionConfig {
   capital: number;
@@ -46,8 +53,9 @@ export interface Window {
  *
  * Signals are read from `exposure[i - 1]` (the previous close) and executed at
  * `candles[i].open`, so a signal can never trade on the bar that produced it.
- * Limit-up opens block buys, limit-down opens block sells, and order size is
- * capped at `participationCap × ADV`.
+ * Limit-up opens block buys, limit-down opens block sells, and each side's
+ * notional is capped at `participationCap × trailing ADV`. Commission is cash
+ * charged once; slippage and market impact are execution-price adjustments.
  */
 export function simulateWindow(
   candles: readonly Candle[],
@@ -75,7 +83,7 @@ export function simulateWindow(
   let cash = config.capital;
   let quantity = 0;
   let lastEquity = config.capital;
-  let grossEquity = config.capital;
+  let drag = 0;
   let turnover = 0;
   let exposureSum = 0;
   let blockedBuys = 0;
@@ -91,40 +99,46 @@ export function simulateWindow(
     if (!candle || !previous) continue;
 
     const target = exposure[index - 1] ?? 0;
-
-    if (target > 0 && quantity === 0) {
-      if (!canFill(previous.close, candle.open, "buy", config.priceLimitPct)) {
-        blockedBuys += 1;
+    if ((target > 0 && quantity === 0) || (target <= 0 && quantity > 0)) {
+      if (
+        !(candle.volume > 0 && candle.open > 0 && previous.close > 0) ||
+        !canFill(previous.close, candle.open, quantity ? "sell" : "buy", config.priceLimitPct)
+      ) {
+        if (quantity) blockedSells++;
+        else blockedBuys++;
       } else {
+        // The API never supplies a full-sample ADV. A caller may supply a fixed ex-ante cap.
+        const history = candles.slice(Math.max(0, index - 20), index);
+        const adv =
+          config.averageDailyNotional ??
+          (history.length
+            ? history.reduce((sum, bar) => sum + bar.close * bar.volume, 0) / history.length
+            : 0);
         const volatility = realisedVolatility(candles, index - 1);
-        const budget = Math.min(cash, config.capital);
-        const advCap = config.averageDailyNotional
-          ? config.averageDailyNotional * config.costs.participationCap
-          : Number.POSITIVE_INFINITY;
-        const notionalCap = Math.min(budget, advCap);
+        const side = quantity ? "sell" : "buy";
+        const advCap = adv * config.costs.participationCap;
+        const budget = Math.min(cash, config.capital, advCap);
         const impact = impactBps(
-          notionalCap,
-          config.averageDailyNotional,
+          quantity ? Math.min(quantity * candle.open, advCap) : budget,
+          adv,
           volatility,
           config.costs.impactCoefficient,
         );
-        const costRate = tradeCostRate("buy", config.costs, impact);
-        const price = candle.open * (1 + costRate);
-        const lots = Math.floor(notionalCap / price / config.lotSize);
-        if (lots > 0) {
-          const filled = lots * config.lotSize;
+        const friction = (config.costs.slippageBps + impact) / 10000;
+        const price = candle.open * (1 + (quantity ? -friction : friction));
+        if (!(price > 0)) throw new RangeError("Invalid execution price");
+        const filled = quantity
+          ? Math.min(quantity, Math.floor(advCap / price / config.lotSize) * config.lotSize)
+          : affordableShares(budget, price, config.lotSize, config.costs);
+        if (filled > 0) {
           const notional = filled * price;
-          const commission = Math.max(
-            config.costs.minCommission,
-            (notional * config.costs.commissionBps) / 10_000,
-          );
-          const transfer = (notional * config.costs.transferFeeBps) / 10_000;
-          const fee = commission + transfer;
-          cash -= notional + fee;
-          quantity = filled;
+          const fee = cashFee(side, notional, config.costs);
+          cash += (quantity ? notional : -notional) - fee;
+          drag += fee + filled * Math.abs(price - candle.open);
+          quantity = quantity ? quantity - filled : filled;
           turnover += notional / config.capital;
           trades.push({
-            side: "buy",
+            side,
             time: candle.time,
             price,
             quantity: filled,
@@ -133,49 +147,12 @@ export function simulateWindow(
             impactBps: impact,
             reason: "signal",
           });
-        }
-      }
-    } else if (target <= 0 && quantity > 0) {
-      if (!canFill(previous.close, candle.open, "sell", config.priceLimitPct)) {
-        blockedSells += 1;
-      } else {
-        const volatility = realisedVolatility(candles, index - 1);
-        const notional = quantity * candle.open;
-        const impact = impactBps(
-          notional,
-          config.averageDailyNotional,
-          volatility,
-          config.costs.impactCoefficient,
-        );
-        const costRate = tradeCostRate("sell", config.costs, impact);
-        const price = candle.open * (1 - costRate);
-        const gross = quantity * price;
-        const commission = Math.max(
-          config.costs.minCommission,
-          (gross * config.costs.commissionBps) / 10_000,
-        );
-        const transfer = (gross * config.costs.transferFeeBps) / 10_000;
-        const stamp = (gross * config.costs.stampDutyBps) / 10_000;
-        const fee = commission + transfer + stamp;
-        cash += gross - fee;
-        turnover += gross / config.capital;
-        trades.push({
-          side: "sell",
-          time: candle.time,
-          price,
-          quantity,
-          notional: gross,
-          fee,
-          impactBps: impact,
-          reason: "signal",
-        });
-        quantity = 0;
+        } else if (quantity > 0) blockedSells++;
+        else blockedBuys++;
       }
     }
 
     const markToMarket = cash + quantity * candle.close;
-    const grossMark = config.capital * (candle.close / (candles[start]?.open ?? candle.open));
-    grossEquity = grossMark;
     returns.push(lastEquity > 0 ? markToMarket / lastEquity - 1 : 0);
     equity.push(markToMarket);
     exposureSum += quantity > 0 ? 1 : 0;
@@ -183,7 +160,7 @@ export function simulateWindow(
   }
 
   const netReturn = lastEquity / config.capital - 1;
-  const grossReturn = grossEquity / config.capital - 1;
+  const grossReturn = netReturn + drag / config.capital;
   const bars = Math.max(1, equity.length);
 
   return {

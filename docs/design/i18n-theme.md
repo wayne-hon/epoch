@@ -1,6 +1,6 @@
 # 多语言与主题
 
-> 状态：现行 | 最后核对：2026-12-05 | 相关代码：`apps/web/src/lib/i18n/`、`apps/web/src/lib/theme/`、`apps/web/src/lib/cookie.ts`
+> 依据：[`i18n`](../../apps/web/src/lib/i18n) · [`theme`](../../apps/web/src/lib/theme) · [`globals.css`](../../apps/web/src/app/globals.css) · [`preferences.spec.ts`](../../apps/web/e2e/preferences.spec.ts)
 
 ## 结论 / 契约
 

@@ -482,6 +482,14 @@ describe("DatasourceClient.run(capability)", () => {
     expect(second.usedId).toBe(DAILY_TX);
     expect(calls).toHaveLength(1);
   });
+  it("does not reuse cached results across a vendor priority change", async () => {
+    const env: Record<string, string> = { [VENDOR_PRIORITY_ENV]: "tencent,sina" };
+    const { client, calls } = harness(dailyRegistry("").listDefinitions(), { env });
+    expect((await client.run(DAILY, { symbol: "600519.SH" })).usedId).toBe(DAILY_TX);
+    env[VENDOR_PRIORITY_ENV] = "sina,tencent";
+    expect((await client.run(DAILY, { symbol: "600519.SH" })).usedId).toBe(DAILY_SINA);
+    expect(calls).toHaveLength(2);
+  });
 
   it("refuses a capability with no runnable source", async () => {
     const { client } = harness([sourceEndpoint(DAILY_EAST, { tier: "blocked" })], { env: {} });

@@ -20,7 +20,6 @@ export const errors = {
   "errors.RATE_LIMITED": "请求过于频繁，请稍后重试。",
   "errors.BUDGET_EXCEEDED": "本会话的 token 预算已用尽（剩余 {remaining}），请新建会话或调整预算。",
   "errors.BUDGET_EXCEEDED.generic": "本会话的 token 预算已用尽，请新建会话或调整预算。",
-  "errors.KILL_SWITCH_ACTIVE": "平台已冻结（KILL SWITCH 生效），写入被锁定，需人工解冻。",
   "errors.PROBE_IN_PROGRESS": "数据源探测正在进行，请等待当前探测结束后再试。",
   "errors.UNSUPPORTED_MARKET": "暂不支持该市场。",
   "errors.INTERNAL_ERROR": "服务端内部错误，请稍后重试。",

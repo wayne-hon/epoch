@@ -92,12 +92,36 @@ export class TeamRunService {
     this.options = options;
   }
 
-  async run(input: TeamRunInput): Promise<TeamRunResult> {
+  async run(
+    input: TeamRunInput,
+    session?: {
+      signal?: AbortSignal;
+      beforeRole: () => void;
+      charge: (tokens: number, estimated: boolean) => void;
+    },
+  ): Promise<TeamRunResult> {
     const orchestrator = new TeamOrchestrator({
-      runner: this.options.runner,
+      runner: session
+        ? async (role, prompt, context, onUsage) => {
+            session.signal?.throwIfAborted();
+            session.beforeRole();
+            const result = await this.options.runner(
+              role,
+              prompt,
+              context,
+              async (usage) => {
+                session.charge(usage.tokens, usage.estimated);
+                await onUsage?.(usage);
+              },
+              session.signal,
+            );
+            session.signal?.throwIfAborted();
+            return result;
+          }
+        : this.options.runner,
       dataContract: this.options.dataContract ?? DEFAULT_TEAM_DATA_CONTRACT,
       gates: this.options.gates,
-      portfolioProvider: this.options.portfolioProvider,
+      portfolioProvider: session ? async () => null : this.options.portfolioProvider,
       createRunId: this.options.createRunId,
       onRoleUsage: this.options.onUsage,
     });

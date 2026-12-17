@@ -19,17 +19,12 @@ import { ROLE_RANK, roleAtLeast } from "../middleware/roles";
  * | strategy transition / bury          | 403    | 403        | 201      | 201      |
  * | team run start                      | 403    | passes*    | passes*  | passes*  |
  * | team human gate                     | 403    | 403        | 200      | 200      |
- * | paper writes                        | 403    | 201        | 201      | 201      |
  * | reads                               | 200    | 200        | 200      | 200      |
  *
  * `passes*` means "gets past the role guard" - the run start needs a provider,
  * so a passing role yields the pre-existing `503 AGENT_DISABLED`, not a 2xx.
  *
- * The tests also pin the two design decisions that are easy to regress:
- * - denials are audited (`auth.role_denied` with `required`/`actual`) and leave
- *   no evidence behind;
- * - authorization runs *before* the KILL SWITCH check, so a `viewer` gets 403
- *   while a frozen platform only turns the (authorized) `researcher` away with 423.
+ * Denials are audited with required and actual roles.
  */
 
 const logger = pino({ level: "silent" });
@@ -402,86 +397,6 @@ describe("team run start requires researcher+", () => {
   it("401s an unauthenticated start", async () => {
     const response = await noSessionApp.request("/api/v1/agent/team/runs", post(null, body));
     expect(response.status).toBe(401);
-  });
-});
-
-describe("paper writes require researcher+", () => {
-  const account = (role: string) => ({
-    strategyId: `sma-${role}`,
-    name: `${role} book`,
-    initialCapital: 1_000_000,
-  });
-
-  it("403s a viewer and lets researcher, approver and executor open a book", async () => {
-    const denied = await roleApp.request(
-      "/api/v1/paper/accounts",
-      post(as("viewer"), account("v")),
-    );
-    expect(denied.status).toBe(403);
-    const details = ((await denied.json()) as { error: { details: { required: string } } }).error
-      .details;
-    expect(details).toMatchObject({ required: "researcher" });
-
-    for (const role of ["researcher", "approver", "executor"] as const) {
-      const response = await roleApp.request(
-        "/api/v1/paper/accounts",
-        post(as(role), account(role)),
-      );
-      expect(response.status).toBe(201);
-    }
-  });
-
-  it("keeps reads public (evidence, not secrets) for a viewer", async () => {
-    const created = await anonymousApp.request(
-      "/api/v1/paper/accounts",
-      post(null, account("public-read")),
-    );
-    expect(created.status).toBe(201);
-    const { account: book } = (await created.json()) as { account: { id: string } };
-
-    const read = await roleApp.request(`/api/v1/paper/accounts/${book.id}`, {
-      headers: { cookie: as("viewer") },
-    });
-    expect(read.status).toBe(200);
-  });
-
-  it("checks the role before the KILL SWITCH: viewer 403, frozen researcher 423", async () => {
-    const created = await roleApp.request(
-      "/api/v1/paper/accounts",
-      post(as("researcher"), account("frozen")),
-    );
-    expect(created.status).toBe(201);
-    const { account: book } = (await created.json()) as { account: { id: string } };
-    const navBody = { date: "2026-01-02", nav: 1_000_000 };
-    const navPath = `/api/v1/paper/accounts/${book.id}/nav`;
-
-    // An approver may freeze the platform (the risk surface is session-gated but
-    // not role-gated); a researcher may not thaw it either - only an operator can.
-    const frozen = await roleApp.request(
-      "/api/v1/risk/kill",
-      post(as("approver"), { reason: "role-order test" }),
-    );
-    expect(frozen.status).toBe(200);
-
-    try {
-      const viewer = await roleApp.request(navPath, post(as("viewer"), navBody));
-      expect(viewer.status).toBe(403);
-      expect(((await viewer.json()) as { error: { code: string } }).error.code).toBe(
-        "FORBIDDEN_ROLE",
-      );
-
-      const researcher = await roleApp.request(navPath, post(as("researcher"), navBody));
-      expect(researcher.status).toBe(423);
-      expect(((await researcher.json()) as { error: { code: string } }).error.code).toBe(
-        "KILL_SWITCH_ACTIVE",
-      );
-    } finally {
-      const reset = await roleApp.request(
-        "/api/v1/risk/reset",
-        post(as("approver"), { reason: "role-order test done" }),
-      );
-      expect(reset.status).toBe(200);
-    }
   });
 });
 

@@ -1,10 +1,10 @@
 # 数据源清单与接入要求
 
-> 状态：现行 | 最后核对：2026-12-06 | 相关代码：`packages/core/src/market/provider.ts`、`packages/core/src/market/providers/`、`packages/datasource/src/endpoints/`、`apps/api/src/services/validation.ts`
+> 依据：[`provider.ts`](../../packages/core/src/market/provider.ts) · [`providers`](../../packages/core/src/market/providers) · [`sources`](../../apps/web/src/app/system/sources)
 
 ## 结论 / 契约
 
-**不配置 Tushare token 也能做真实行情验证**：项目内置无需 token 的公开源（东方财富），Tushare 作为可选高质量源。数据源有两种接入形态：
+公开源是否可用取决于当前配置和上游状态。先分清业务使用的是哪条取数路径，再检查凭据和降级。候选数据的出处与授权边界见 [来源目录](data-sources-catalog.md)。
 
 | 形态                 | 入口                                            | 用途                                                   |
 | -------------------- | ----------------------------------------------- | ------------------------------------------------------ |
@@ -82,7 +82,7 @@
 5. **复权口径**：前复权价会随新分红追溯变化；回测需要“按当时快照的复权因子”或未复权价 + 逐日复权因子。跨源拼接前必须看 `usedId`，qfq 与不复权不能混。
 6. **停牌/退市**：需要停牌日历与退市清单，否则生存者偏差仍在；停牌日无 bar 或成交量为 0 都要能表达。
 7. **多源交叉校验**：同一标的用两个源对齐收盘价与成交量，发现异常先停下，而不是继续回测。
-8. **可用性以 tier 与探针为准**：接口能不能调，看注册表 tier + [探针报告](../data/probe-report.json) + pin 文件，不把某次人工结论写成永久事实。规则见 [接口层规范](./interface-layer.md) 与 [A 股数据源目录](./data-sources-catalog.md)。
+8. **可用性以 tier 与探针为准**：接口能不能调，看注册表 tier + [探针报告与排障](../operations/probe-operations.md) + pin 文件，不把某次人工结论写成永久事实。规则见 [接口层规范](./interface-layer.md) 与 [A 股数据源目录](./data-sources-catalog.md)。
 
 ### 真实数据验证用法（无需 token）
 

@@ -177,7 +177,12 @@ export function resolveDatasourceQuality(
   },
   locale: Locale = "zh",
 ): DataQualityInput {
-  const warnings = [t(locale, "validation.datasourceNotPit", { usedId: input.usedId })];
+  const raw = input.usedId === "cn.equity.daily_tushare" || input.usedId === "cn.equity.kline_sina";
+  const warnings = [
+    t(locale, raw ? "validation.datasourceRawNotPit" : "validation.datasourceNotPit", {
+      usedId: input.usedId,
+    }),
+  ];
   if (input.degraded) {
     warnings.push(
       t(locale, "validation.datasourceDegraded", {
@@ -239,10 +244,6 @@ function runEngine(input: {
   dataQuality: DataQualityInput;
 }): ValidationReport {
   const { candles, variants, request } = input;
-  const recent = candles.slice(-20);
-  const averageDailyNotional =
-    recent.reduce((total, candle) => total + candle.close * candle.volume, 0) / recent.length;
-
   const options: ValidateOptions = {
     candles,
     variants,
@@ -252,7 +253,6 @@ function runEngine(input: {
     capital: request.capital,
     lotSize: input.lotSize,
     priceLimitPct: input.priceLimitPct,
-    averageDailyNotional: averageDailyNotional > 0 ? averageDailyNotional : null,
     periodsPerYear: 252,
     trials: request.trials ?? variants.length,
     srStandardDeviation: request.srStandardDeviation,
@@ -490,7 +490,7 @@ async function executeAsOfValidation(
  *
  * `dataSource` defaults to `"db"`, whose behaviour is unchanged (instrument must
  * exist, candles come from `getCandles`, data quality from `DATA_PROVIDER`).
- * `"datasource"` reads `cn.equity.daily` through the interface layer and labels
+ * `"datasource"` reads `equity.daily.cn` through the interface layer and labels
  * the report with the endpoint that actually served it. `asOf` is only valid
  * with `db` history: interface-layer bars carry no store arrival time, so an
  * as-of claim about them would be a fiction rather than a measurement.

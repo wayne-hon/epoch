@@ -1,10 +1,7 @@
 import { estimateMessagesTokens, estimateTokens, summaryMessage } from "./messages";
-import type { AgentMessage, Model, SummaryMessage } from "./types";
+import type { AgentMessage, CompactionOptions, Model, SummaryMessage } from "./types";
 
-export interface CompactionConfig {
-  keepRecentTokens?: number;
-  reserveTokens?: number;
-}
+export type CompactionConfig = CompactionOptions;
 
 export const DEFAULT_KEEP_RECENT_TOKENS = 16_000;
 export const DEFAULT_RESERVE_TOKENS = 4_096;
@@ -22,7 +19,13 @@ export function shouldCompact(
   config: CompactionConfig = {},
 ): boolean {
   const reserve = config.reserveTokens ?? DEFAULT_RESERVE_TOKENS;
-  return estimateMessagesTokens(messages) > model.contextWindow - reserve;
+  const ceiling = model.contextWindow - reserve;
+  const used = estimateMessagesTokens(messages);
+  return (
+    used > ceiling ||
+    (config.triggerPercent !== undefined &&
+      used >= Math.ceil((model.contextWindow * config.triggerPercent) / 100))
+  );
 }
 
 /**

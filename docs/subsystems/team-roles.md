@@ -1,8 +1,18 @@
-# Agent 团队角色扩展：事实核查 / 组合风控与少数派记录
+# 研究团队：角色隔离与裁决
 
-> 范围：`apps/api/src/agent/team/**`（纯编排层，无新 I/O、无新依赖、不联网）。
-> 目标：按参考架构 L1 把「4 角色」补到「6 角色」，并让少数派意见可追溯。
-> 本轮**不接**真实组合数据、记忆复盘与新的 LLM provider；所有模型调用仍走注入的 `RoleRunner`。
+> 依据：[`team`](../../apps/api/src/agent/team) · [`team.ts`](../../packages/db/src/schema/team.ts)
+
+[团队审查](agent-harness.md) `team_review` 和独立审查运行共用下文的审批流程，但会话工具不自动加载账户持仓。详见 [组合快照](portfolio-snapshot.md)。
+
+## Leader 协作与审查的边界
+
+[团队协作](../../apps/api/src/agent/team/collaboration.ts) `team_collaborate` 是独立的可选工具，不产生审批或交易许可。Leader 是当前会话；成员模式、职责和互评开关保存在该模式的工具配置中。新会话加载配置，按调用者的模式列表解析 2–4 个席位，缺失的模式不回退。成员可复用同一模式，但职责必须不同。
+
+用户明确发送「团队协作：目标」后，Leader 用一次工具调用分配每个席位的任务。成员独立并行执行，仅开放模式许可的只读研究工具，不传父会话历史、记忆、文件或授权。至少两人提交成果且开启互评时，每人再收到其他成员的公开摘要，复核一轮。每轮每名成员至多四个模型回合，每回合最多三个工具调用。成员用量计入当前会话预算。失败成员明确标注，全部失败时工具报错，最终文本由主会话继续生成。
+
+短线席位可按模式调用[环境对照、固定名单复盘、注意力配对、主动成交与只读接力回测](agent-harness.md#短线擒龙)，不进入主会话的预案账本或研究登记。分工时只派一席拉取同一批分钟线，付费开盘逐笔回放仅主会话可用。环境对照与回测共享原始日线，不能当成独立证据；组员不能创建实验、策略或把留出集用于调参。
+
+用[编排测试](../../apps/api/src/agent/team/collaboration.test.ts)检查交付、隔离和失败分支，用[会话测试](../../apps/api/src/agent/team/runs.test.ts)检查配置归属和历史回放。对话与轨迹复用[成员进度](../../apps/web/src/components/agent/collaboration.tsx)。
 
 ## 一、角色总览
 
@@ -13,7 +23,7 @@
 | `critic`           | 反方审计       | 只读审计，输出问题清单       | `hypothesis`、`dataContract`、`strategy`、`results`（外部执行结果，可为 null） | `Finding[]`（0..100 条）                                               | 修改任何东西、执行回测                         |
 | `replicator`       | 独立复现       | 只按假设 + 冻结契约独立复现  | `hypothesis`、`dataContract`                                                   | `ReplicationResult`（含 `refutations`）                                | 看实现、看 findings、复用实现代码              |
 | `factChecker`      | 证据核查（新） | 核对证据是否真的支持结论     | `hypothesis`、`dataContract`、`strategy`、`replication`                        | `{ verified, issues[], missingEvidence[] }`                            | 看 findings/研究问题、修改任何东西、猜测通过   |
-| `portfolioManager` | 组合风控（新） | 决定进组合/搁置/否决         | `strategy`、`factCheck`、`existingPortfolio`（本轮恒为 `null`）                | `{ decision: include\|park\|reject, weight?, rationale, riskFlags[] }` | 看 findings/replication 细节、改策略、编造权重 |
+| `portfolioManager` | 组合风控（新） | 决定进组合/搁置/否决         | `strategy`、`factCheck`、`existingPortfolio`（可为空）                         | `{ decision: include\|park\|reject, weight?, rationale, riskFlags[] }` | 看 findings/replication 细节、改策略、编造权重 |
 | 人工               | 两道闸门       | hypothesis gate / final gate | 结构化请求（final gate 含 dissent）                                            | `{ approved, reason }`                                                 | 不允许「默认通过」                             |
 
 隔离原则不变：每个角色都拿到 `createRoleContext()` 新建的深拷贝 JSON，没有 messages、工具状态或别的角色产出。
@@ -66,8 +76,8 @@ proposer
 }
 ```
 
-- `decision` 三态：`include`（可进组合）/ `park`（继续研究，本轮不交易）/ `reject`（放弃该候选）。
-- `weight`（0..1，NAV 占比）**可省略**：没有组合/仓位证据时必须省略，不能编造；本轮 `existingPortfolio=null`。
+- `decision` 三态：`include`（可进组合）/ `park`（继续研究，当前不交易）/ `reject`（放弃该候选）。
+- `weight`（0..1，NAV 占比）**可省略**：没有组合/仓位证据时必须省略，不能编造。
 - `riskFlags` 是具体约束（集中度/行业暴露/流动性/regime/数据缺失），不是泛泛的提醒。
 
 ## 四、fail-closed 判定顺序（`aggregateVerdict`）
@@ -105,64 +115,5 @@ proposer
 - **只是审计证据，不是第二张票**：dissent 不改变最终 verdict；
 - 人闸能看到它：`FinalGateRequest` 增加 `factCheck` / `portfolio` / `dissent`，人类仲裁时有少数派上下文；
 - 人闸否决时，dissent 仍然保留在结果里（记录的是「团队聚合结论」与角色的分歧，人工否决记在 `gates`）；
-- 结果落库：`team_runs.result` 是 jsonb，`dissent` / `factCheck` / `portfolio` 随结果原样持久化。
 
-## 六、持久化与兼容
-
-- `TeamRunResult` 新增三个字段：`factCheck: FactCheckResult | null`、`portfolio: PortfolioDecision | null`、`dissent: DissentEntry[]`。
-  编排器在任何 run 上都会写全（未到达的阶段为 `null` / `[]`）。
-- `packages/core` 的 `TeamRunResultSchema` 是落库契约的镜像，本轮同步增加这三个字段，**均为 optional**：
-  四角色时代写入的旧行仍能 parse（并在追加人闸时原样保留），新行则完整带上少数派记录。
-- `packages/core` 的 `TeamStageSchema` 保持 7 值不变（理由见第二节）。
-- HTTP 形状不变：仍返回 `{ run: { ...summary, result } }`，只是 `result` 多了字段；`/api/v1/agent/team/runs` 路由未改。
-  **已知缺口**：`apps/api/src/routes/agent/dto.ts` 的 OpenAPI 镜像 schema 还没有这三个字段（不在本轮写作用域），
-  运行时响应已包含；后续补镜像即可让 OpenAPI 文档同步。
-
-## 七、与 L1 参考图的对应关系
-
-参考：`docs/design/quant-os.md` L1「多 Agent 研究团队」六角色、`docs/architecture.md` L1 行。
-
-| L1 参考角色                 | 本仓库实现              | 状态                                                     |
-| --------------------------- | ----------------------- | -------------------------------------------------------- |
-| 市场研究（找机会）          | `proposer`              | 已实现                                                   |
-| 策略开发（规则化）          | `implementer`           | 已实现                                                   |
-| 反方审计（红队）            | `critic`                | 已实现                                                   |
-| 事实证据（数字落到原文）    | `factChecker`           | **本轮新增**（证据核对；正式「引用链」待研究域数据接入） |
-| 记忆复盘（情景/否定知识）   | —                       | 未实现（依赖 research 域 Graveyard / 历史 run 检索）     |
-| 组合与风控（权重/一票否决） | `portfolioManager`      | **本轮新增**（决策 + 风险标记；真实组合数据待接）        |
-| 多空强制辩论 + 人类仲裁     | 串行对抗 + 两道人闸     | 部分实现（多空辩论编排未做）                             |
-| 少数意见入日志              | `TeamRunResult.dissent` | **本轮新增**，随 run 落库                                |
-
-工程落点：`apps/api/src/agent/team/{types,roles,orchestrator,mock}.ts`，展示层为 `/team` 审批台（读取同一份 result）。
-
-## 八、测试
-
-全部使用 scripted `RoleRunner` / mock provider，不联网：
-
-- `apps/api/src/agent/team/orchestrator.test.ts`：**26** 条（原 15 条保持绿 + 11 条新增）。覆盖全通过、factChecker 否、
-  factChecker 自相矛盾（schema 拒绝）、PM reject、PM park、critic/ factChecker/ PM 三类 dissent、gate2 拦截、
-  角色上下文隔离（factChecker 看不到 findings、PM 看不到 replication）、优先级。
-- `apps/api/src/agent/team/runs.persistence.test.ts`：6 条保持绿，并新增断言：jsonb 往返后
-  `factCheck.verified=false`、`portfolio.decision="park"`、`dissent=[factChecker]` 仍可读。
-- `apps/api/src/agent/team/runs.test.ts`：12 条保持绿；mock 端到端 `roleCalls` 4→6，
-  生产 runner 用例补上两个新角色的 system prompt 与输出。
-
-验收命令：
-
-```powershell
-pnpm --filter @epoch/api typecheck
-pnpm --filter @epoch/api test
-pnpm typecheck
-```
-
-## 九、后续（按依赖顺序）
-
-1. **组合数据接入**：把真实持仓/NAV/行业暴露作为 `existingPortfolio` 传给 `portfolioManager`，
-   并复用 `packages/quant/src/risk.ts` 的硬约束对 `include` + `weight` 二次校验（Agent 只提议，硬约束不放开）。
-2. **事实核查接证据链**：把 `experiment_registry`（configHash/dataAsOf/seed）与 PIT 快照摘要放进 `factChecker` 输入，
-   让 `verified=true` 必须对应到可复现三元组，而不是只看文字。
-3. **记忆复盘角色**：项目前没有第六个「memory」角色；需要 research 域（hypothesis/experiment/trial/graveyard）读取接口，
-   否则只会退化成又一段 prompt。落地时同样是「读结构化摘要 → 输出结论」，而不是塞历史 transcript。
-4. **多空强制辩论**：当前是 critic 单向审计；若要真辩论，需要给 critic 一个可反驳的对手（proposer/implementer 回应），
-   并记录每轮论点，不能只靠多跑几个 prompt。
-5. **OpenAPI 镜像**：补 `routes/agent/dto.ts` 的 `factCheck` / `portfolio` / `dissent` 字段，网页端即可展示少数派意见。
+独立团队运行可将结果以 JSON 写入 [团队表](../../packages/db/src/schema/team.ts)。会话工具返回的是审查摘要，不等于创建了同一份独立团队记录。反序列化旧数据和角色缺席场景时，分别检查 [传输契约](../../apps/api/src/routes/agent/dto.ts) 和 [持久化测试](../../apps/api/src/agent/team/runs.persistence.test.ts)。

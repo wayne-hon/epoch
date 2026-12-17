@@ -241,6 +241,7 @@ export const MarketPoolRowSchema = z.object({
   /** Turnover rate as a ratio. */
   turnoverRate: z.number().nonnegative().optional(),
   boardCount: z.number().int().nonnegative().optional(),
+  consecutiveBoards: z.number().int().positive().optional(),
   /** `HH:MM:SS`, exchange local. */
   firstSealTime: z
     .string()

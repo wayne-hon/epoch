@@ -111,7 +111,7 @@ const marketClient: MarketDatasourceClient = {
 const profileClient: InstrumentProfileClient = {
   async run(id) {
     switch (id) {
-      case "cn.quote.sina":
+      case "quote.snapshot.cn":
         return {
           data: {
             open: 1700,

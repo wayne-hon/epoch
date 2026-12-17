@@ -1,12 +1,8 @@
 # 分时接口 + API（今日分时 / 5·15·30·60 分钟 K 线）
 
-> 目标：给个股页「分时」Tab 供数——**今日分时**（价格线 + 均价线 + 分钟量）与**多日分钟 K 线**，
-> 并通过 `GET /api/v1/instruments/{symbol}/intraday`、`…/minute-bars` 暴露。
-> 接口层新增 3 个接口（东财主源 + 腾讯备胎 + 新浪分钟线），离线 fixture 全覆盖，
-> 真实联网每接口 1 次采样后**追加**进 `probe-report.json`。
->
-> 相关：接口目录见 [interface-probes.md](../data/probe-report.json)（§九 为本轮记录）、
-> 探针原始数据 [probe-report.json](../data/probe-report.json)、个股档案 API [symbol-profile-api.md](./symbol-profile.md)。
+> 依据：[`intraday-model.ts`](../../apps/web/src/components/symbol/intraday-model.ts) · [`equity.intraday-today.ts`](../../packages/datasource/src/endpoints/equity.intraday-today.ts) · [`instruments.ts`](../../apps/api/src/routes/instruments.ts) · [撮合时间校验](../../apps/api/src/services/auction-live-window.ts) · [时钟测试](../../apps/api/src/services/auction-live-window.test.ts) · [分钟适配器](../../packages/datasource/src/endpoints/equity.minute-bars-biying.ts) · [小时灌数](../../packages/db/src/scripts/ingest-hourly.ts) · [分钟测试](../../packages/datasource/src/__tests__/biying-batch2.test.ts) · [路由测试](../../apps/api/src/routes/instruments-depth.test.ts)
+
+[分钟适配器](../../packages/datasource/src/endpoints/equity.minute-bars-biying.ts)与[小时灌数](../../packages/db/src/scripts/ingest-hourly.ts)共用 `equity.minute_bars.cn`。分钟与五档区块附 `usedId/degraded`，京市五档走 `quote.depth.bse.cn`，各周期京市 K 线共享 `/bj/history`。错码或错周期不展示。小时线按收线时钟减一小时落库，记录实际来源分布；不能将 Pro 授权与普通分钟线混用。验证：`pnpm --filter @epoch/api test src/routes/instruments-depth.test.ts`、`pnpm --filter @epoch/db test src/scripts/__tests__/ingest-hourly.test.ts`。
 
 ## 一、两个 API 契约
 
@@ -110,9 +106,9 @@ OpenAPI：`/openapi.json` 中可见两条新 path（`getInstrumentIntraday` / `g
 
 | 数据                       | 范围                | 实测上限                            | 说明                                                                                                         |
 | -------------------------- | ------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 今日分时（东财 `ndays=1`） | **最近 1 个交易日** | 241 点                              | 收盘后返回的仍是当日；非历史归档。上游 `ndays` 最多支持 5 天，本轮**有意固定 1**（多日走分钟线，语义更清楚） |
+| 今日分时（东财 `ndays=1`） | **最近 1 个交易日** | 241 点                              | 收盘后返回的仍是当日；非历史归档。上游 `ndays` 最多支持 5 天，当前**有意固定 1**（多日走分钟线，语义更清楚） |
 | 今日分时（腾讯备胎）       | 最近 1 个交易日     | 242 点（裁盘后前 267 行）           | 与东财同一口径；15:00 后不再变化                                                                             |
-| 分钟 K 线（新浪）          | **多日回看**        | `datalen=1000` 实测返回 **1000 根** | 5m：48 根/日 → **≈20.8 个交易日**；15m ≈41 日；30m ≈83 日；60m ≈166 日（4 根/日）                            |
+| 分钟 K 线（新浪）          | **多日回看**        | `datalen=1000` 实测返回 **1000 根** | 5m：48 根/日 → **≈20.8 个交易日**；15m ≈41 日；30m ≈83 日；60m ≈250 日（4 根/日）                            |
 
 - `datalen=1000` 实测：144,625 bytes、226ms，覆盖 2026-11-05 10:15 → 2026-12-03 15:00（首根为半天，因窗口从中间截断）。
 - 接口 `limit` 上限即 1000（`params` 校验 → `invalid_params`；API 层 query 校验 → 400）。
@@ -142,20 +138,15 @@ OpenAPI：`/openapi.json` 中可见两条新 path（`getInstrumentIntraday` / `g
 | `cn.equity.intraday_today_tx` | **certified** | `none`            | 5s       | —                             | 腾讯分钟（备胎），形状与主源完全一致                    |
 | `cn.equity.minute_bars`       | **certified** | `none`            | 30s      | —                             | 新浪分钟 K 线，`scale=5/15/30/60` 映射 `5m/15m/30m/60m` |
 
-- **东财为何是 probation 而不是 certified/blocked**：2026-12-04 02:02 两次直连均 200（18,280 bytes、约 203ms、241 点），
-  同一出口 IP 在 02:09 的探针即 `network_error`（fetch failed，143ms）——典型**间歇性 WAF 封禁**。
-  `blocked` 表示「已撤下、不要调用」，对间歇可用的源过于绝对；`certified` 又需要连续多轮实测。
-  故声明 `probation`（可跑但未认证），由 `fallbacks` 兜底；host 熔断在连续 3 次失败后打开（`eastmoney_push2` 冷却 15 分钟），
-  之后直接快失败，不会把请求一轮轮砸向被封的 host。**探针报告推荐 tier 为 `blocked`**（本轮 0/1），
-  `interfaces` 里保留该建议，由 tier 策略决定是否采纳（默认 `downgrade-only` 会把 probation 降为 blocked）。
+- 不根据单次探针推断可用性，核对 [生效等级与人工约束](../operations/tier-policy.md)。
 - 能力/厂商标注集中在 `packages/datasource/src/vendors.ts` 的 `ENDPOINT_ANNOTATIONS`：
-  `equity.intraday.cn`（东财 + 腾讯两个端点）、`equity.minute_bars.cn`（新浪）。
+  `equity.intraday.cn`（东财 + 腾讯两个端点）、`equity.minute_bars.cn`（必盈、新浪）。
   调用方可以只依赖能力（`client.run("equity.intraday.cn")`），将来换付费源不需要改调用点。
 - `equity.minute_bars.cn` 现在有**两个** endpoint：`cn.equity.minute_bars`（新浪，**certified**，本文件上表的契约不变）与
   `cn.equity.minute_bars_biying`（必盈，`probation`，`history/{level}/n`，30s TTL，声明新浪为 `fallbacks`）。
   排序规则：配置了 `BY_API_KEY` 时必盈排在链首、新浪作为回退；未配置密钥时必盈被 `vendor_unconfigured` 整体排除，
   链首仍是新浪，**行为与接入必盈之前完全一致**。两者归一化契约相同（`time` 带 `+08:00`、`volume` 股、`amount` 元、价格不复权），
-  切换厂商不需要改 API 或前端。必盈尾部窗口上限 500 根，超过它的请求由 API 直接走新浪（上限 1000）。
+  切换厂商不需要改 API 或前端。两个来源均支持最多 1000 根，长窗口不绕过能力链；休市、上市时间或停牌可能使样本短于请求。
   细节见 [必盈数据](biying.md)。
 - `cn.equity.intraday_today` 声明 `fallbacks` 而非硬编码降级：东财失败（网络/HTTP/schema/推流被拒）时
   `DatasourceClient` 自动按链执行并返回 `usedId`/`degraded`/`notice`。
@@ -174,86 +165,18 @@ OpenAPI：`/openapi.json` 中可见两条新 path（`getInstrumentIntraday` / `g
 
 `note` 是诊断文本（英文、非本地化），前端应渲染自己的兜底文案；`status` 才是判定依据。
 
-## 七、验证证据（2026-12-04）
-
-- **接口层测试**：`packages/datasource/src/endpoints/__tests__/intraday-minute-bars.test.ts` 新增 **20 个用例**
-  （列序解析、手→股、累计量差分、VWAP、集合竞价/盘后裁剪、坏行计数、升序去重、空/停牌、URL 回读 symbol/interval、
-  `datalen` 上限、fallback 链）。整套 `@epoch/datasource`：**18 文件 / 328 passed**（新增 20）。
-- **API 测试**：`@epoch/api` **134 passed**（注册表接口数 17→20 的断言已同步；product 代码未为测试让步）。
-- **真实探针（每接口 1 次、串行、间隔 ≥350ms、push2 类前后 1200ms 冷却，经 `HostGovernor`）**：
-
-| 接口                          | 结果                                  | 延迟  | HTTP | 行数 | 建议 tier                 |
-| ----------------------------- | ------------------------------------- | ----- | ---- | ---- | ------------------------- |
-| `cn.equity.intraday_today`    | **failed**（network_error，间歇 WAF） | 143ms | —    | 0    | blocked（声明 probation） |
-| `cn.equity.intraday_today_tx` | **ok**                                | 182ms | 200  | 242  | certified                 |
-| `cn.equity.minute_bars`       | **ok**                                | 141ms | 200  | 48   | certified                 |
-
-- **真实 curl（dev API :4000，未重启进程）**：
-
-```bash
-curl -s "http://127.0.0.1:4000/api/v1/instruments/600519.SH/intraday"
-# 200 / 约 21KB → status ok, name 贵州茅台, date 2026-12-03, prevClose 1481.78, 242 点
-# （本轮东财被 WAF 间歇封锁 → client 自动降级到腾讯备胎，数据形如 09:30 1477.02/16300 股；日 K 与页面其它块不受影响）
-
-curl -s "http://127.0.0.1:4000/api/v1/instruments/600519.SH/minute-bars?interval=15m&limit=96"
-# 200 / 12,930 bytes / 139ms → bars 96 根，首根 2026-11-26T09:45:00+08:00，末根 2026-12-03T15:00:00+08:00
-
-curl -s "http://127.0.0.1:4000/api/v1/instruments/AAPL/intraday"
-# 200 {"status":"unavailable","note":"Intraday series unavailable (invalid_params)."}
-
-curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4000/api/v1/instruments/600519.SH/minute-bars?interval=7m"   # 400
-curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4000/api/v1/instruments/600519.SH/minute-bars?limit=1001"    # 400
-```
-
-## 八、后续
-
-1. **东财解封后的处置**：连续多轮探针 ok 再升 `certified`；若持续被封，可把 `cn.equity.intraday_today` 的 pin 置为
-   blocked（备胎仍在链上，业务无感），避免每个请求先白等一次失败。
-2. **腾讯 15:06–15:30 盘后行**已裁掉；若产品需要「盘后固定价格成交」，应单独做字段而不是混进分时线。
-3. **历史 1 分钟**：按 §四 走付费源（Tushare `stk_mins` 等），接入前先确认复权/时区/单位。
-4. **东财 `ndays≤5`** 可作为「最近 5 日 1 分钟」的免费补充（仍受 WAF 约束），若要接，建议新增独立接口而不是改
-   `ndays` 默认值，避免「今日分时」语义漂移。
-5. **前端**：分时图 X 轴按交易时段画（09:30–11:30 / 13:00–15:00），不要按真实时间轴留午休空隙；
-   5/15/30/60 切换走 `minute-bars`，今日分时只画今日。
-
 ## L2 数据可用性（逐笔 / 资金流 / 筹码）
 
 个股页需要「L2」时，先把需求拆成三件不同的事，因为三个来源的可用性完全不同。下表的探测都在 2026-12-07 用真实密钥做过，每接口 1 次请求、间隔 ≥800ms。
 
-| 需求                       | 来源                                                     | 状态                                                                         | 结论                                                                                      |
-| -------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 五档盘口（买卖各 5 档）    | 必盈 `GET /hsstock/real/five/{code}`                     | **已接**：`cn.equity.depth_biying` → `GET /api/v1/instruments/:symbol/depth` | 可直接用，3s 缓存，`asks`/`bids` 各 5 档、`volume` 已从手换算成股、`time` 为 `+08:00` ISO |
-| 逐笔成交                   | 必盈 `GET /hsrl/zbjy/{code}/{licence}`                   | **可用但未接**                                                               | 见下节，单位与完整性存疑，先不落库                                                        |
-| 资金流（大单/特大单 买卖） | 必盈 `GET /hsstock/history/transaction/{code}/{licence}` | **可用但未接**                                                               | 见下节                                                                                    |
-| 筹码峰 / 筹码分布          | 两个付费源都没有                                         | **不可用**                                                                   | 只能按日线与换手率**估算**，UI 必须标注「估算」                                           |
+| 需求                       | 来源                                 | 状态                                                                         | 结论                                                                                      |
+| -------------------------- | ------------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 五档盘口（买卖各 5 档）    | 必盈 `GET /hsstock/real/five/{code}` | **已接**：`cn.equity.depth_biying` → `GET /api/v1/instruments/:symbol/depth` | 可直接用，3s 缓存，`asks`/`bids` 各 5 档、`volume` 已从手换算成股、`time` 为 `+08:00` ISO |
+| 逐笔成交                   | `equity.ticks.cn`                    | 最新及指定日期                                                               | 用于撮合留痕和开盘回放，非实时订单簿                                                      |
+| 资金流（大单/特大单 买卖） | `equity.moneyflow.cn`                | 日频                                                                         | 用于已收盘分档复核                                                                        |
+| 筹码峰 / 筹码分布          | 两个付费源都没有                     | **不可用**                                                                   | 只能按日线与换手率**估算**，UI 必须标注「估算」                                           |
 
-### 逐笔成交（`/hsrl/zbjy`）
-
-实测 `600519`（2026-12-04）：HTTP 200、286 KB、**4,684 行**，字段 `{ d: "2026-12-04", t: "09:30:03", v: 5200, p: 1482.63, ts: 2 }`。
-
-- `ts` 分布：`0` = 165 行、`1` = 2,474 行、`2` = 2,045 行。按时间与价格可判定：`0` = 集合竞价（样本从 09:15:02 开始）、`1` = 主动买、`2` = 主动卖。
-- `p` 全部为正（0 行坏值），`v` 有 2 行 ≤ 0。
-- 接口形状是 `GET /hsrl/zbjy/{code}/{licence}`（**裸码**；`{code}.{market}` 形式会 502）。
-- **`v` 单位是股，且体量完整（2026-12-08 实测 601857）**：连续竞价行（ts=1/2）求和
-  95,091,200 + 竞价末值 1,152,600 + 收盘竞价 1,815,200 = 98,059,000 股，对同日日线
-  `v=981,099 手 = 98,109,900 股` 只差 **-0.052%**。早先「单位/完整性存疑」的结论是
-  **求和口径错了**：`ts=0` 竞价行的 `v` 是**当前累计可成交量**（撤单会回落，
-  例如 33,500 → … → 1,152,600 → 12.55），把 158 行累计值直接相加必然虚高。
-  正确口径：`ts=0` 取**最后一条**（= 09:25 竞价成交量），`ts=1/2` 才是逐笔可加。
-- **竞价块可提取**：
-  - 开盘集合竞价：`ts=0`，09:15:01–09:24:58（158 行），`p` 为指示价；
-    09:25 撮合结果出现在 `ts=2` 的 09:25:01 行（开盘价与日线 `o` 一致）；
-  - 收盘集合竞价：14:57:01（40,000 股）→ 15:00:01（1,815,200 股，`p` = 收盘价）；
-  - 15:06 以后的盘后固定价格行混在 `ts=1/2` 里，需要按时间裁掉。
-- **只返回最新交易日，没有历史**：`?date=20261204`、`?date=2026-12-04` 都被忽略
-  （仍返回当日同一份 288KB 数据）；路径式 `/hsrl/zbjy/601857/20261207/{key}` 与
-  `/hsrl/zbjy/history/...` 都是 502。因此「历史竞价」只能**从接入日起每日落库**累积，
-  或改用另一个源（东财 `trends2` 的 09:25 行可按日取，但只有竞价结果、没有 09:15–09:25
-  指示价序列）。
-
-### 资金流（`/hsstock/history/transaction`）
-
-实测 `600519`：HTTP 200、2,035 bytes，按 `d`（交易日）聚合的大单资金流，字段为 `bdmbddcje`/`bdmbljcje`/`bdmbtdcje` 等（大买单成交额 / 大卖单成交额 / 特大单成交额这一类），`v` 后缀字段为对应成交量。时间粒度是**日**，不是盘中，所以它不是 L2 盘口，而是「资金流日线」。接入成本低（一次请求拿历史序列），适合放在个股页的资金流面板。
+逐笔方向、归档时钟、竞价匹配和资金分档口径见[必盈契约](biying.md#逐笔与开盘撮合)。
 
 ### 筹码分布
 
@@ -278,7 +201,7 @@ curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4000/api/v1/instruments
 ```
 
 数据来自 `auction_prints` 表：每日 `capture:auction` 任务从必盈逐笔抽取——
-开盘取最后一条 `ts=0` 累计量的终值，收盘取 `15:00:0x` 撮合行；**金额不落库**（厂商不给
+开盘取 09:25 撮合行，收盘取 15:00 撮合行；**金额不落库**（厂商不给
 竞价成交额，`price × volume` 属于估算）。`session=open` 的行还带 `curve`：09:15–09:25
 的**指示性序列**（`ts=0` 行，`volume` 是当时累计可成交量，可因撤单回落、**不可求和**），
 供分时图画出「开盘竞价段」。
@@ -294,9 +217,7 @@ curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4000/api/v1/instruments
   不会因为过了午夜而清空；
 - 当日竞价一旦留痕就切到当日。为了不等 16:10 的收盘任务，关注列表在 **09:31**（开盘竞价）
   与 **15:01**（收盘竞价）各有一次幂等即时留痕任务；
-- **竞价窗口内实时**：09:15–09:31 与 15:00–15:06，分时接口直接向厂商拉最新逐笔，返回
-  `auction.live = true`（左栏标记「实时」），随分时自身的 15s 轮询刷新——竞价进行中就能看到
-  撮合价/累计匹配量在变，不用等 09:31/16:10 的落库任务；窗口外回落到落库值或上一交易日；
+- 09:25–09:31 与 15:00–15:06 尝试拉取股票当日逐笔。交易日必须同时匹配分时日期和上海当日，撮合时钟不能晚于现在。`live` 表示当次直接取到撮合，不保证逐笔实时刷新。未发布或错日时回落到带日期的留痕；
 - 没有更早留痕的标的（从未采到）就不出现竞价块——不回退到猜测；
 - 不同市场各有自己的会话周期（A 股 09:15–09:25 / 14:57–15:00，港股、美股不同）；当前
   只有 A 股，规则按「市场 + 客户端日历」实现，扩展到其他市场时沿用同一套"最近已留痕会话"

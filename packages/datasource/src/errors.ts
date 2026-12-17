@@ -69,6 +69,22 @@ export class DatasourceError extends Error {
   }
 }
 
+/** Refusals that should end the current same-source batch, not just skip a ticker. */
+export function stopFeed(error: unknown) {
+  return (
+    error instanceof DatasourceError &&
+    [
+      "upstream_blocked",
+      "rate_limited",
+      "host_blocked",
+      "blocked_endpoint",
+      "aborted",
+      "invalid_request",
+      "invalid_params",
+    ].includes(error.code)
+  );
+}
+
 /**
  * Flatten a Zod error into `path: message; path: message`.
  *

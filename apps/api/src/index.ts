@@ -1,4 +1,5 @@
 import { createAuth } from "@epoch/auth";
+import { liveSession } from "@epoch/core";
 import {
   applyTierOverrides,
   applyTierPins,
@@ -19,7 +20,10 @@ import { serve } from "@hono/node-server";
 import { createAgentProvider } from "./agent/provider";
 import { AgentService } from "./agent/service";
 import { createApp } from "./app";
+import { startFeedScheduler } from "./automations/feeds";
 import { startAutomationScheduler } from "./automations/service";
+import { registerSystemJob } from "./automations/system";
+import { marketData } from "./datasource/client";
 import { atomicReportWriter, createProbeScheduler } from "./datasource/scheduler";
 import {
   createSnapshotScheduler,
@@ -80,13 +84,27 @@ if (process.env.DATASOURCE_APPLY_TIERS === "1") {
 const database = await createDatabase({
   url: resolveDatabaseUrl(env.DATABASE_URL),
   migrate: env.RUN_MIGRATIONS,
+  traceFeeds: true,
+  traceWarning: () => logger.warn("Feed trace write failed"),
 });
 logger.info({ database: database.describe() }, "database ready");
 
 // 竞价盘口采样器：09:15–09:25 / 14:57–15:00 每 30s 抓一次五档（关注列表 +
 // AUCTION_BOOK_SYMBOLS），把「未匹配余量」留痕；逐笔只有匹配量，未匹配量只能
 // 实时采，历史从采样器上线后累积。
+const observeJob = (definition: Parameters<typeof registerSystemJob>[1]) =>
+  registerSystemJob(database.db, definition, (error) =>
+    logger.warn({ error, job: definition.id }, "Job ledger unavailable"),
+  );
 const stopAuctionBookSampler = startAuctionBookSampler({
+  observe: observeJob({
+    id: "auction.book",
+    seconds: 5,
+    title: "竞价盘口采样",
+    description: "关注标的五档盘口与未匹配余量",
+    at: "09:15–09:25 · 14:57–15:00",
+    enabled: true,
+  }),
   db: database.db,
   logger,
   symbols: (process.env.AUCTION_BOOK_SYMBOLS ?? "").split(","),
@@ -133,10 +151,33 @@ logger.info(
     : "agent provider ready",
 );
 
+const stopFeeds = startFeedScheduler(
+  database.db,
+  () => logger.warn("Feed scheduler unavailable"),
+  observeJob({
+    id: "feeds.clock",
+    title: "数据订阅检查",
+    description: "核对已订阅的厂商发布时刻；检查不代表已请求数据",
+    enabled: process.env.JOBS_ENABLED !== "0",
+    aggregate: true,
+    at: "30s",
+    seconds: 30,
+  }),
+);
+const observeAutomation = observeJob({
+  id: "agent.clock",
+  title: "Agent 触发检查",
+  description: "检查定时、条件及竞价依赖，不代表模型执行成功",
+  enabled: process.env.AUTOMATIONS_ENABLED !== "0",
+  aggregate: true,
+  at: "30s",
+  seconds: 30,
+});
 const stopAutomationScheduler =
   process.env.AUTOMATIONS_ENABLED === "0"
     ? null
     : startAutomationScheduler({
+        observe: observeAutomation,
         db: database.db,
         cache,
         agent,
@@ -182,9 +223,10 @@ const server = serve({ fetch: app.fetch, port: env.API_PORT, hostname: "0.0.0.0"
 void (async () => {
   try {
     await getSummaries(database.db, cache, "cn");
+    if (!liveSession().live) return;
     await Promise.allSettled([
       getOverview(database.db, cache, "cn"),
-      getMarketMap(database.db, cache, { universe: "cn" }),
+      getMarketMap(database.db, cache, { universe: "cn", client: marketData }),
     ]);
     // The first HTTP request to a route also pays one-time module/schema init
     // (~2s on this app), which the direct service calls above do not cover. Issue
@@ -215,22 +257,40 @@ void (async () => {
  * still bounds staleness after a daily ingest.
  */
 const SUMMARY_REFRESH_MS = 20_000;
-const summaryRefresh = setInterval(() => {
-  void getSummaries(database.db, cache, "cn").catch(() => {});
-}, SUMMARY_REFRESH_MS);
+function warmCache(id: string, title: string, ms: number, work: () => Promise<unknown>) {
+  const observe = observeJob({
+    id,
+    title,
+    description: "交易时段缓存维护 · 午休及收盘暂停",
+    at: `${ms / 1000}s`,
+    enabled: true,
+    aggregate: true,
+    seconds: ms / 1000,
+  });
+  let busy = false;
+  return setInterval(() => {
+    if (busy || !liveSession().live) return;
+    busy = true;
+    void observe(work)
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
+  }, 5000);
+}
+const summaryRefresh = warmCache("cache.summary", "行情摘要预热", SUMMARY_REFRESH_MS, () =>
+  getSummaries(database.db, cache, "cn"),
+);
 summaryRefresh.unref?.();
 
 /**
- * Keep the whole-market map warm as well. It is cached for 60s in the route, but
- * the web tier probes it server-side before rendering the desk — a cold map
- * (live vendor snapshot, 1–3s) could exceed the probe timeout and silently drop
- * the dashboard onto the treemap fallback. 45s < the 60s TTL, so the entry is
- * always fresh without extra vendor calls when nobody is looking.
+ * Keep the whole-market map warm only in a live session.
+ * The BY market snapshot is shared across page requests and this warmer.
  */
-const MAP_REFRESH_MS = 45_000;
-const mapRefresh = setInterval(() => {
-  void getMarketMap(database.db, cache, { universe: "cn" }).catch(() => {});
-}, MAP_REFRESH_MS);
+const MAP_REFRESH_MS = 30_000;
+const mapRefresh = warmCache("cache.map", "市场地图预热", MAP_REFRESH_MS, () =>
+  getMarketMap(database.db, cache, { universe: "cn", client: marketData }),
+);
 mapRefresh.unref?.();
 
 /**
@@ -257,10 +317,18 @@ function schedulerNumber(name: string, fallback: number): number {
 let stopProbeScheduler: (() => void) | null = null;
 const probeIntervalMinutes = schedulerNumber("DATASOURCE_PROBE_INTERVAL_MIN", 0);
 const probeInitialDelaySec = schedulerNumber("DATASOURCE_PROBE_INITIAL_DELAY_SEC", 60);
+const observeProbe = observeJob({
+  id: "source.probes",
+  title: "数据源巡检",
+  description: "探测接口可用性并更新分级",
+  at: probeIntervalMinutes > 0 ? `${probeIntervalMinutes} min` : "—",
+  enabled: probeIntervalMinutes > 0,
+});
 if (probeIntervalMinutes > 0) {
   const probeReportPath =
     process.env.DATASOURCE_PROBE_REPORT?.trim() || "docs/data/probe-report.json";
   stopProbeScheduler = createProbeScheduler({
+    observe: observeProbe,
     intervalMs: probeIntervalMinutes * 60_000,
     initialDelayMs: probeInitialDelaySec * 1_000,
     writeReport: atomicReportWriter(probeReportPath),
@@ -355,11 +423,19 @@ if (snapshotAtMinutes === null) {
 }
 
 let stopSnapshotScheduler: (() => void) | null = null;
-if (envEnabled("SNAPSHOT_SCHEDULE")) {
+const snapshotEnabled = envEnabled("SNAPSHOT_SCHEDULE");
+const observeSnapshot = observeJob({
+  id: "pit.freeze",
+  title: "定时冻结数据截面",
+  description: "独立 PIT 快照计划",
+  at: snapshotTargetHourLocal,
+  enabled: snapshotEnabled,
+});
+if (snapshotEnabled) {
   stopSnapshotScheduler = createSnapshotScheduler({
     checkIntervalMs: SNAPSHOT_CHECK_INTERVAL_MS,
     targetHourLocal: snapshotAtMinutes === null ? DEFAULT_SNAPSHOT_AT : snapshotTargetHourLocal,
-    runSnapshot: runScheduledSnapshot,
+    runSnapshot: (date) => observeSnapshot(() => runScheduledSnapshot(date), date),
     logger,
   }).start();
   logger.info(
@@ -413,6 +489,7 @@ async function shutdown(signal: string): Promise<void> {
   clearInterval(mapRefresh);
   stopProbeScheduler?.();
   stopSnapshotScheduler?.();
+  stopFeeds();
   stopAutomationScheduler?.();
   jobsScheduler.stop();
   server.close();

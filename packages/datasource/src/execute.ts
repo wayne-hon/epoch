@@ -1,12 +1,16 @@
+import { biyingResponse } from "./biying";
+import { ordinaryTimeout, requestTimeout } from "./biying-schedule";
 import type { EndpointDefinition, EndpointParams, EndpointRequest } from "./definition";
 import { DatasourceError, type DatasourceErrorCode, formatIssues, issuePaths } from "./errors";
+import { recordAttempt } from "./feed-attempt";
 import { type HostGovernor, type HostRequestResult, hostOf } from "./host-policy";
 import type { FetchLike, FetchResponseLike } from "./transport";
 
 /** Default abort deadline for one endpoint request. */
-export const DEFAULT_TIMEOUT_MS = 20_000;
+export const DEFAULT_TIMEOUT_MS = ordinaryTimeout;
 
 export interface ExecuteOptions {
+  trigger?: "read" | "probe" | "subscription" | "fallback";
   /** Injected transport; defaults to the runtime `fetch` when present. */
   fetchImpl?: FetchLike;
   /** Injectable clock (ms since epoch); defaults to `Date.now`. */
@@ -146,7 +150,11 @@ export async function executeEndpointWithFallbacks(
 
     const startedAt = now();
     try {
-      const execution = await executeEndpoint(candidate, params, options);
+      const execution = await executeEndpoint(
+        candidate,
+        params,
+        candidate === definition ? options : { ...options, trigger: "fallback" },
+      );
       return { ...execution, usedId: candidate.id, attempts };
     } catch (error) {
       const failure = toDatasourceError(error, candidate.id);
@@ -248,8 +256,23 @@ export async function executeEndpoint(
   params: EndpointParams,
   options: ExecuteOptions = {},
 ): Promise<EndpointExecution> {
+  const started = Date.now();
+  try {
+    const result = await performEndpoint(definition, params, options);
+    recordAttempt(definition, params, started, options.trigger ?? "read", result);
+    return result;
+  } catch (error) {
+    recordAttempt(definition, params, started, options.trigger ?? "read", undefined, error);
+    throw error;
+  }
+}
+async function performEndpoint(
+  definition: EndpointDefinition,
+  params: EndpointParams,
+  options: ExecuteOptions,
+): Promise<EndpointExecution> {
   const now = options.now ?? Date.now;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? requestTimeout(definition.id);
   const startedAt = now();
 
   const validatedParams = definition.params.safeParse(params);
@@ -289,6 +312,8 @@ export async function executeEndpoint(
   // spent, half-open probe already in flight) is a classified `DatasourceError`
   // and no request is sent. `acquireNow` keeps the unthrottled case synchronous,
   // so enabling the governor does not add a microtask to every call.
+  if (options.signal?.aborted)
+    throw new DatasourceError("aborted", `Endpoint "${definition.id}" cancelled.`);
   const lease =
     governor !== undefined && host !== undefined
       ? (governor.acquireNow(host) ?? (await governor.acquire(host)))
@@ -307,97 +332,59 @@ export async function executeEndpoint(
     else outer.addEventListener("abort", relayAbort);
   }
 
-  let response: FetchResponseLike;
+  const id = definition.id;
+  const paid = definition.authRequired;
+  let status: number | undefined;
   try {
-    response = await fetchImpl(request.url, {
+    if (outer?.aborted) throw new DatasourceError("aborted", `Endpoint "${id}" cancelled.`);
+    const response = await fetchImpl(request.url, {
       method: request.method ?? "GET",
       headers: request.headers,
       body: request.body,
       signal: controller.signal,
+      ...(definition.provider === "biying" && { redirect: "error" as const }),
     });
+    status = response.status;
+    const input =
+      definition.provider === "biying"
+        ? await biyingResponse(response, id, Number((validatedParams.data as EndpointParams).limit))
+        : response;
+    if (!input.ok) throw httpStatusError(id, status);
+    const raw = await (definition.read ?? readJson)(input, validatedParams.data as EndpointParams);
+    if (controller.signal.aborted) throw new Error("cancelled");
+    const mapped = definition.parse ? definition.parse(raw) : raw;
+    const result = definition.response.safeParse(mapped);
+    if (!result.success)
+      throw new DatasourceError(
+        "schema_error",
+        `Endpoint "${id}" response did not match its schema${paid ? "" : `: ${formatIssues(result.error)}`}.`,
+        { httpStatus: status, issues: issuePaths(result.error) },
+      );
+    record({ ok: true, httpStatus: status });
+    return { data: result.data, httpStatus: status, latencyMs: Math.max(0, now() - startedAt) };
   } catch (error) {
-    record({
-      ok: false,
-      errorCode: timedOut ? "timeout" : outer?.aborted ? "aborted" : "network_error",
-    });
-    if (timedOut) {
-      throw new DatasourceError(
-        "timeout",
-        `Endpoint "${definition.id}" timed out after ${timeoutMs}ms.`,
-        { cause: error },
-      );
-    }
-    if (outer?.aborted) {
-      throw new DatasourceError(
-        "aborted",
-        `Endpoint "${definition.id}" request was aborted before completion.`,
-        { cause: error },
-      );
-    }
-    throw new DatasourceError(
-      "network_error",
-      `Endpoint "${definition.id}" transport failed: ${describeError(error)}`,
-      { cause: error },
-    );
+    const code = timedOut
+      ? "timeout"
+      : outer?.aborted
+        ? "aborted"
+        : status === undefined
+          ? "network_error"
+          : "decode_error";
+    const failure =
+      error instanceof DatasourceError && !controller.signal.aborted
+        ? error
+        : new DatasourceError(
+            code,
+            `Endpoint "${id}" ${timedOut ? `timed out after ${timeoutMs}ms` : code}${paid ? "" : `: ${describeError(error)}`}.`,
+            { httpStatus: status, ...(!paid && { cause: error }) },
+          );
+    record({ ok: false, httpStatus: status, errorCode: failure.code });
+    throw failure;
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener("abort", relayAbort);
-    // The lease covers the request/response exchange; body decoding is local
-    // work. With the default `maxConcurrent: 1` the next request still waits
-    // for the host's interval before starting.
     lease?.release();
   }
-
-  if (!response.ok) {
-    record({ ok: false, httpStatus: response.status });
-    throw httpStatusError(definition.id, response.status);
-  }
-  record({ ok: true, httpStatus: response.status });
-
-  let raw: unknown;
-  try {
-    raw = await (definition.read ?? readJson)(response);
-  } catch (error) {
-    // A reader may already have classified the body itself; keep that code.
-    if (error instanceof DatasourceError) throw error;
-    throw new DatasourceError(
-      "decode_error",
-      `Endpoint "${definition.id}" body could not be read: ${describeError(error)}`,
-      { cause: error, httpStatus: response.status },
-    );
-  }
-
-  let mapped: unknown;
-  try {
-    mapped = definition.parse ? definition.parse(raw) : raw;
-  } catch (error) {
-    // Some vendors report business errors as HTTP 200 + a body-level code
-    // (Fuyao: `{ code: 2001 }` for an invalid key). A parser that recognises
-    // one throws an already-classified `DatasourceError`; flattening it into
-    // `decode_error` would lose the rate-limit/auth distinction that callers
-    // (and the fallback chain) branch on.
-    if (error instanceof DatasourceError) throw error;
-    throw new DatasourceError(
-      "decode_error",
-      `Endpoint "${definition.id}" payload could not be normalised: ${describeError(error)}`,
-      { cause: error, httpStatus: response.status },
-    );
-  }
-
-  const validatedResponse = definition.response.safeParse(mapped);
-  if (!validatedResponse.success) {
-    throw new DatasourceError(
-      "schema_error",
-      `Endpoint "${definition.id}" response did not match its schema: ${formatIssues(validatedResponse.error)}`,
-      { httpStatus: response.status, issues: issuePaths(validatedResponse.error) },
-    );
-  }
-
-  return {
-    data: validatedResponse.data,
-    httpStatus: response.status,
-    latencyMs: Math.max(0, now() - startedAt),
-  };
 }
 
 async function readJson(response: FetchResponseLike): Promise<unknown> {

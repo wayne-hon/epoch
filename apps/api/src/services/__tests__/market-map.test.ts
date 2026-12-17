@@ -393,7 +393,7 @@ describe("GET /api/v1/market/map", () => {
   it("serves the map block and its 60s cache header", async () => {
     const response = await app.request("/api/v1/market/map?universe=cn");
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(response.headers.get("cache-control")).toBe("no-store");
 
     const body = (await response.json()) as {
       status: string;

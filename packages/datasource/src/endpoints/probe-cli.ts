@@ -48,7 +48,10 @@ import {
   summariseProbes,
 } from "../probe";
 import type { FetchLike } from "../transport";
-import { builtinEndpoints } from ".";
+import { builtinEndpoints as allEndpoints } from ".";
+import { isSupplemental } from "./biying-manifest";
+
+const builtinEndpoints = allEndpoints.filter((e) => !isSupplemental(e.id));
 
 /** Floor between any two live requests, independent of the class cooldown. */
 const MIN_REQUEST_INTERVAL_MS = 350;

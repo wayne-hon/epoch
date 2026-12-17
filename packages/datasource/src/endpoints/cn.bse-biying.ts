@@ -97,7 +97,7 @@ export function parseBiyingRealtimeSnapshot(
   if (record === undefined) throw new Error(`${endpointId} body is not an object`);
   const price = toFiniteNumber(record.p);
   const previousClose = toFiniteNumber(record.yc);
-  if (price === undefined || previousClose === undefined || price <= 0) {
+  if (price === undefined || previousClose === undefined || previousClose <= 0 || price <= 0) {
     throw new Error(`${endpointId} snapshot has no usable price/prevClose`);
   }
   const pct = toFiniteNumber(record.pc);
@@ -115,7 +115,7 @@ export function parseBiyingRealtimeSnapshot(
     price,
     previousClose,
     change: toFiniteNumber(record.ud) ?? price - previousClose,
-    changePercent: pct === undefined ? 0 : pct / 100,
+    changePercent: pct === undefined ? (price - previousClose) / previousClose : pct / 100,
     ...(numberOrUndefined(record.o) === undefined ? {} : { open: numberOrUndefined(record.o) }),
     ...(numberOrUndefined(record.h) === undefined ? {} : { high: numberOrUndefined(record.h) }),
     ...(numberOrUndefined(record.l) === undefined ? {} : { low: numberOrUndefined(record.l) }),

@@ -1,0 +1,1 @@
+CREATE TABLE system_plans(id TEXT PRIMARY KEY NOT NULL, template TEXT NOT NULL, enabled INTEGER NOT NULL, at TEXT, seconds INTEGER);

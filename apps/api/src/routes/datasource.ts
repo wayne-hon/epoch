@@ -6,17 +6,16 @@ import {
   applyTierOverrides,
   applyTierPins,
   catalogStats,
-  createDatasourceClient,
   type DatasourceClient,
   DatasourceError,
   describeEndpoint,
   type EndpointDefinition,
   endpointParamsJsonSchema,
   getCatalogEntry,
+  isSupplemental,
   loadTierPins,
   type ProbeResult,
   probeAll,
-  registerBuiltinEndpoints,
   resolveTierPolicy,
   searchCatalog,
   summariseProbes,
@@ -39,9 +38,11 @@ import {
   DatasourceProbeTotalsSchema,
   DatasourceRunResponseSchema,
 } from "../contracts";
+import { marketData, marketGovernor } from "../datasource/client";
 import { createAlerter } from "../lib/alerts";
 import { HttpError } from "../lib/errors";
 import { clientKey, RateLimiter, type RateWindow } from "../lib/rate-limit";
+import { enforceRole } from "../middleware/roles";
 import { errorContent, jsonContent } from "./shared";
 import type { ApiApp, Schema } from "./types";
 
@@ -117,13 +118,7 @@ function createLimiters(policy: DatasourceRateLimitPolicy): DatasourceRateLimite
 
 let rateLimiters = createLimiters(DATASOURCE_RATE_LIMITS);
 
-/**
- * The process-wide registry must be populated before the first request; this is
- * the one place the API wires the built-in catalog in. Idempotent.
- */
-registerBuiltinEndpoints();
-
-let client: DatasourceClient = createDatasourceClient();
+let client: DatasourceClient = marketData;
 let configuredReportPath: string | null = null;
 
 /** How many samples each interface gets in one admin-triggered sweep. */
@@ -159,7 +154,7 @@ async function defaultProbeRunner(
 ): Promise<ProbeResult[]> {
   const results: ProbeResult[] = [];
   for (let round = 0; round < samples; round += 1) {
-    results.push(...(await probeAll(definitions)));
+    results.push(...(await probeAll(definitions, { governor: marketGovernor })));
   }
   return results;
 }
@@ -181,7 +176,7 @@ export function configureDatasource(
     probeRunner?: DatasourceProbeRunner | null;
   } = {},
 ): void {
-  client = options.client ?? createDatasourceClient();
+  client = options.client ?? marketData;
   configuredReportPath = options.probeReportPath ?? null;
   probeRunner = options.probeRunner ?? defaultProbeRunner;
   probeInFlight = false;
@@ -269,7 +264,7 @@ function registeredDefinitions(): EndpointDefinition[] {
   const definitions: EndpointDefinition[] = [];
   for (const id of client.registry.ids()) {
     const definition = client.registry.get(id);
-    if (definition) definitions.push(definition);
+    if (definition && !isSupplemental(id)) definitions.push(definition);
   }
   return definitions;
 }
@@ -418,6 +413,7 @@ const runRoute = createRoute({
   responses: {
     200: jsonContent(DatasourceRunResponseSchema, "Normalised interface payload"),
     400: errorContent("Invalid params"),
+    401: errorContent("Sign in required for manual data products"),
     403: errorContent("Interface is blocked"),
     404: errorContent("Unknown interface"),
     429: errorContent("Too many requests"),
@@ -509,7 +505,7 @@ const probeRunRoute = createRoute({
   tags: ["datasource"],
   summary: "Run a live probe sweep and apply tier decisions",
   description:
-    "Operations endpoint (not for browsers). Runs `probeAll` over every registered interface — one sample each by default, `samples` 1-3 allowed — then applies the manual pins file and the probe report's tier recommendations to the process-wide registry. Manual pins are applied first and protect their ids from the report (`skipped: pinned`); the report's recommendations follow the resolved `DATASOURCE_TIER_POLICY` (`downgrade-only` by default). Requires `Authorization: Bearer <DATASOURCE_ADMIN_TOKEN>`; the route returns 404 when that environment variable is unset. One sweep at a time per process (409), two triggers per IP per minute (429). The response carries samples, summary and tier decisions but never upstream URLs, request headers or the admin token.",
+    "Operations endpoint (not for browsers). Runs `probeAll` over routine interfaces (manual BY products excluded) — one sample each by default, `samples` 1-3 allowed — then applies the manual pins file and the probe report's tier recommendations to the process-wide registry. Manual pins are applied first and protect their ids from the report (`skipped: pinned`); the report's recommendations follow the resolved `DATASOURCE_TIER_POLICY` (`downgrade-only` by default). Requires `Authorization: Bearer <DATASOURCE_ADMIN_TOKEN>`; the route returns 404 when that environment variable is unset. One sweep at a time per process (409), two triggers per IP per minute (429). The response carries samples, summary and tier decisions but never upstream URLs, request headers or the admin token.",
   operationId: "runDatasourceProbes",
   request: {
     body: {
@@ -574,6 +570,8 @@ export function registerDatasourceRoutes<S extends Schema, B extends string>(app
     })
     .openapi(runRoute, async (c) => {
       const { id } = c.req.valid("param");
+      if (isSupplemental(id))
+        await enforceRole(c, "researcher", { action: "datasource.supplemental.run" });
       const query = c.req.query();
       const params: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(query)) {

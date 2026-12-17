@@ -1,11 +1,13 @@
+import { brokerOpening } from "@epoch/datasource";
 import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
 import { type AuctionPrintRow, auctionPrints, type NewAuctionPrintRow } from "../schema/auction";
+import { instruments } from "../schema/instruments";
 import type { Db } from "../types";
 
 /**
  * 竞价留痕读写。
  *
- * 写入是**幂等 upsert**：同一 (instrument, date, session) 重复采集只会覆盖同一行，
+ * 写入是**幂等 upsert**：同一 (instrument, date, session) 重复采集只补充同价缺失曲线，保留最早观察，
  * 因此每日任务可以安全重跑、补采也不会产生重复。读取按日期升序，供个股分时图
  * 与历史查询使用。
  */
@@ -23,13 +25,11 @@ export async function upsertAuctionPrints(
       .onConflictDoUpdate({
         target: [auctionPrints.instrumentId, auctionPrints.date, auctionPrints.session],
         set: {
-          time: print.time,
-          price: print.price,
-          volume: print.volume,
-          curve: print.curve ?? null,
-          source: print.source ?? "biying",
-          capturedAt: new Date(),
+          // A subsequent tape can enrich the indicative curve but must not
+          // replace the first print, exact share count or its observation clock.
+          curve: sql`coalesce(${auctionPrints.curve},excluded.curve)`,
         },
+        setWhere: sql`${auctionPrints.curve} IS NULL AND excluded.curve IS NOT NULL AND ${auctionPrints.price}=excluded.price`,
       });
     written += 1;
   }
@@ -84,4 +84,50 @@ export async function countAuctionPrints(db: Db, date?: string): Promise<number>
       ? await db.all<unknown[]>(sql`SELECT COUNT(*) FROM ${auctionPrints}`)
       : await db.all<unknown[]>(sql`SELECT COUNT(*) FROM ${auctionPrints} WHERE date = ${date}`);
   return Number(rows[0]?.[0] ?? 0);
+}
+
+/** Archive only authenticated instrument identities. Never replace a prior observation. */
+export async function storeBrokerOpening(
+  db: Db,
+  rows: unknown[],
+  date: string,
+  receivedAt: number,
+) {
+  const { quotes } = brokerOpening(rows, date, receivedAt);
+  const stocks = await db
+    .select({ id: instruments.id, symbol: instruments.symbol })
+    .from(instruments)
+    .where(and(eq(instruments.market, "cn"), eq(instruments.assetClass, "equity")));
+  const ids = new Map(stocks.map((s) => [s.symbol, s.id]));
+  const records = quotes.flatMap((q) => {
+    const instrumentId = ids.get(q.symbol);
+    return instrumentId
+      ? [
+          {
+            instrumentId,
+            date,
+            session: "open" as const,
+            price: q.price,
+            amountCny: q.amount,
+            previousClose: q.prevClose,
+            volume: q.volume,
+            time: q.time.slice(11, 19),
+            source: "biying.broker",
+            capturedAt: new Date(receivedAt),
+          },
+        ]
+      : [];
+  });
+  let written = 0;
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < records.length; i += 300) {
+      const result = await tx
+        .insert(auctionPrints)
+        .values(records.slice(i, i + 300))
+        .onConflictDoNothing()
+        .returning({ id: auctionPrints.instrumentId });
+      written += result.length;
+    }
+  });
+  return { observed: records.length, universe: stocks.length, written };
 }

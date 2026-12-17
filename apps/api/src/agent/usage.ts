@@ -21,7 +21,7 @@ import { CHARS_PER_TOKEN, messageCharCount } from "./budget";
  *
  * The report exposes both: `sessions` / `totals` remain the replay (backward
  * compatible), while `byRole` / `events` come from the ledger. They answer
- * different questions and are documented in `docs/subsystems/usage-attribution.md`.
+ * different questions and are documented in `docs/subsystems/model-routing.md`.
  *
  * Best effort by design: estimates are not persisted in the transcript, so a
  * replay re-derives them from the messages that are still there. A compaction

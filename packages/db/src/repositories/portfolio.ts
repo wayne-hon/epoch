@@ -18,8 +18,7 @@ import type { Db } from "../types";
  * named book. Returning `null` is meaningful — it tells the orchestrator there
  * is no portfolio data and the role must not invent a weight.
  *
- * A snapshot may be *derived* (see `apps/api/src/services/portfolio-derive.ts`),
- * in which case a holding with no mark price carries `shares` but no `weight`:
+ * A holding with no mark price may carry `shares` but no `weight`:
  * unknown is omitted rather than recorded as 0. Writers therefore pass
  * {@link PortfolioPositionWrite}, while readers see {@link PortfolioPosition}.
  */

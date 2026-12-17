@@ -5,6 +5,7 @@ import {
   assertNoBiyingEnvelopeError,
   BIYING_DAILY_URL,
   type BiyingCredentialOptions,
+  biyingHistoryPath,
   biyingSymbolFromResponseUrl,
   createBiyingKeyResolver,
   requireBiyingKey,
@@ -84,7 +85,7 @@ export const BIYING_MINUTE_VOLUME_MULTIPLIER = 100;
 export const BIYING_MINUTE_MAX_WINDOW_MS = Math.floor(2 * 365.25 * 24 * 60 * 60 * 1_000);
 
 const DAY_MS = 86_400_000;
-const MAX_LIMIT = 500;
+const MAX_LIMIT = 1_000;
 const DEFAULT_LIMIT = 240;
 const MIN_DEFAULT_WINDOW_DAYS = 10;
 /** Bars per A-share session: 5m 48, 15m 16, 30m 8, 60m 4. */
@@ -118,7 +119,7 @@ const params = z
     to: z.iso.date().optional(),
     /**
      * Vendor `lt`: the latest N rows **inside** the window (verified live; not a
-     * post-fetch tail trim). Capped at 500 so one request stays small.
+     * post-fetch tail trim). Capped at 1000 so one request stays small.
      */
     limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(DEFAULT_LIMIT),
   })
@@ -217,7 +218,8 @@ export function resolveBiyingMinuteWindow(
     typeof values.limit === "number" ? values.limit : Number(values.limit ?? DEFAULT_LIMIT);
   const derivedDays = Math.max(
     MIN_DEFAULT_WINDOW_DAYS,
-    Math.ceil((limit / BARS_PER_SESSION[interval]) * (7 / 5)) + 5,
+    // Include exchange holidays as well as weekends; lt still caps the result.
+    Math.ceil((limit / BARS_PER_SESSION[interval]) * 1.6) + 5,
   );
   const todayMs = shanghaiDayOf(nowMs);
   const explicitFrom =
@@ -401,7 +403,7 @@ export function createBiyingMinuteBarsEndpoint(
     notes:
       "必盈数据分钟 K 线（licence 在 URL 路径：/hsstock/history/{code}.{market}/{level}/n/{licence}，不在 header；任何日志/错误都不得回显 URL）。" +
       "level=5/15/30/60 对应 5m/15m/30m/60m；分钟级 fq 固定 n（厂商文档：分钟级无除权数据）。" +
-      "st/et=YYYYMMDD 闭区间，lt=窗口内最新 N 条（实测 lt=3 返回窗口最后 3 根 5m，升序）；limit 默认 240、上限 500；不传 st/et 厂商会返回全部历史，本端点始终发有界窗口（由 limit 与周期推导），显式窗口 >2 年按平台侧参数错误拒绝。" +
+      "st/et=YYYYMMDD 闭区间，lt=窗口内最新 N 条（实测 lt=3 返回窗口最后 3 根 5m，升序）；limit 默认 240、上限 1000；不传 st/et 厂商会返回全部历史，本端点始终发有界窗口（由 limit 与周期推导），显式窗口 >2 年按平台侧参数错误拒绝。" +
       "响应是裸 JSON 数组 [{a,c,h,l,o,pc,sf,t,v}]：v 单位**手**，×100 归一化为股（实测 2026-12-04 14:50 5m v=2610、a=394,756,563 → a/(v×100)≈1512.48 落在 1511.01–1513.85 区间）；a 映射 amount（元）；t 为交易所本地 bar 时钟 → 带 +08:00 的 ISO。" +
       "坏行（时钟不可用/价格非正/high<low/成交量负）丢弃并计入 skipped，同一时刻后者胜出；空数组=合法空窗口，全坏才 decode_error。" +
       "body 不含 symbol/interval，均从 Response.url 回读（测试替身无 url 时 decode_error，不猜周期）。" +
@@ -419,7 +421,7 @@ export function createBiyingMinuteBarsEndpoint(
       });
       const code = toBiyingCode(String(values.symbol));
       return {
-        url: `${BIYING_MINUTE_BARS_URL}/${code}/${BIYING_MINUTE_LEVELS[interval]}/n/${key}?${query.toString()}`,
+        url: `${biyingHistoryPath(code)}/${BIYING_MINUTE_LEVELS[interval]}/n/${key}?${query.toString()}`,
         headers: {
           Accept: "application/json",
           "User-Agent": RESEARCH_USER_AGENT,

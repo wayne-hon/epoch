@@ -11,7 +11,6 @@ import {
   tail,
 } from "@epoch/core";
 import {
-  createDatasourceClient,
   defaultVendorEnv,
   endpointRegistry,
   registerBuiltinEndpoints,
@@ -26,6 +25,7 @@ import {
   listInstrumentSummaries,
 } from "@epoch/db";
 import type { MarketOverviewResponse } from "../contracts";
+import { marketData } from "../datasource/client";
 import { cacheKeys, type TtlCache } from "../lib/cache";
 import { notFound } from "../lib/errors";
 
@@ -49,24 +49,14 @@ export interface OverviewDatasourceClient {
   run(
     id: string,
     params?: Record<string, unknown>,
-    options?: { cache?: boolean; timeoutMs?: number },
-  ): Promise<{ data: unknown }>;
+    options?: { cache?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<{ data: unknown; usedId?: string; degraded?: boolean }>;
 }
 
 let defaultOverviewClient: OverviewDatasourceClient | null = null;
 
-/**
- * Process-wide interface-layer client for the live index overlay.
- *
- * `registerBuiltinEndpoints()` is idempotent, so the lazy fallback is safe next
- * to the datasource routes that register the same catalog at import time.
- */
 export function resolveOverviewDatasourceClient(): OverviewDatasourceClient {
-  if (defaultOverviewClient === null) {
-    registerBuiltinEndpoints();
-    defaultOverviewClient = createDatasourceClient();
-  }
-  return defaultOverviewClient;
+  return defaultOverviewClient ?? marketData;
 }
 
 /** Test seam. `null` restores the lazy process-wide client. */

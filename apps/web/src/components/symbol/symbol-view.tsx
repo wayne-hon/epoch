@@ -1,8 +1,8 @@
 "use client";
 
-import { buttonVariants, Card, cn, Skeleton } from "@epoch/ui";
+import { Card, Skeleton } from "@epoch/ui";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ErrorState } from "@/components/ui/error-state";
@@ -32,7 +32,6 @@ import { buildSymbolMetrics, inferShares, type QuoteInput } from "./metrics-mode
 import { findIndustryPosition } from "./peer-model";
 import { PeerPanel } from "./peer-panel";
 import { PricePanel } from "./price-panel";
-import { ResearchEntrances } from "./research-entrances";
 import { type HeaderQuote, SymbolHeader } from "./symbol-header";
 import { SymbolPanel } from "./symbol-panel";
 import { TickPanel } from "./tick-panel";
@@ -74,7 +73,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
   );
   const batchResponse = batchQuery.data;
   const batchQuote =
-    batchResponse?.status === "ok"
+    !batchFallback && batchResponse?.status === "ok"
       ? quotesBySymbol(batchResponse.data.quotes).get(symbol)
       : undefined;
   // A 404 means the route is not deployed yet; an `ok` answer without this
@@ -131,7 +130,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
         />
         <div className="mt-6 text-center">
           <Link
-            href="/markets"
+            href="/"
             className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" /> {t("symbol.back")}
@@ -172,7 +171,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
           quotesAsOf(batchResponse, profileQuote?.timestamp) ??
           detail?.quote.updatedAt ??
           Date.now(),
-        live: true,
+        live: quotePolling.live,
       }
     : profileQuote
       ? {
@@ -183,7 +182,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
               ? 0
               : (profileQuote.price - profileQuote.prevClose) / profileQuote.prevClose,
           updatedAt: profileQuote.timestamp,
-          live: true,
+          live: quotePolling.live,
         }
       : detail
         ? {
@@ -195,26 +194,18 @@ export function SymbolView({ symbol }: { symbol: string }) {
           }
         : undefined;
 
-  const quoteInput: QuoteInput | null = profileQuote
+  const quoteInput: QuoteInput | null = batchQuote
     ? {
-        price: profileQuote.price,
-        prevClose: profileQuote.prevClose,
-        open: profileQuote.open,
-        high: profileQuote.high,
-        low: profileQuote.low,
-        volume: profileQuote.volume,
-        amount: profileQuote.amount,
-        timestamp: profileQuote.timestamp,
+        price: batchQuote.price,
+        prevClose: batchQuote.prevClose ?? profileQuote?.prevClose,
+        open: batchQuote.open ?? profileQuote?.open,
+        high: batchQuote.high ?? profileQuote?.high,
+        low: batchQuote.low ?? profileQuote?.low,
+        volume: batchQuote.volume,
+        amount: batchQuote.amount,
+        timestamp: batchQuote.time,
       }
-    : batchQuote
-      ? {
-          price: batchQuote.price,
-          prevClose: batchQuote.prevClose,
-          volume: batchQuote.volume,
-          amount: batchQuote.amount,
-          timestamp: batchQuote.time,
-        }
-      : null;
+    : (profileQuote ?? null);
 
   const candles = candlesQueryResult.data?.candles ?? [];
 
@@ -289,7 +280,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
     <div className="w-full px-1.5 py-1.5">
       <div className="flex items-center justify-between gap-2">
         <Link
-          href="/markets"
+          href="/"
           className="inline-flex items-center gap-1.5 text-[11px] text-muted transition-colors hover:text-foreground"
         >
           <ArrowLeft className="size-3.5" /> {t("symbol.back")}
@@ -346,7 +337,6 @@ export function SymbolView({ symbol }: { symbol: string }) {
             fallbackPrevClose={profileQuote?.prevClose ?? detail?.stats.previousClose}
             floatShares={floatShares}
           />
-          <ResearchEntrances symbol={symbol} />
         </div>
 
         {/* Right: book, capital, ticks, disclosures. */}
@@ -361,36 +351,7 @@ export function SymbolView({ symbol }: { symbol: string }) {
           <AnnouncementList state={announcementState} items={announcements} />
         </div>
       </div>
-
-      <FooterCard symbol={symbol} />
     </div>
-  );
-}
-
-/**
- * Bottom strip: 52-week range plus one explicit "use this symbol" CTA.
- *
- * Kept out of the three columns because it is context, not a trading panel; the
- * range slider is the only place the page still needs generous whitespace.
- */
-function FooterCard({ symbol }: { symbol: string }) {
-  const { t } = useI18n();
-  const encoded = encodeURIComponent(symbol);
-  return (
-    <Card className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-2 py-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="text-[10px] text-muted">{t("symbol.cta.title")}</span>
-        <span className="min-w-0 truncate text-[10px] text-faint">
-          {t("symbol.cta.body", { symbol })}
-        </span>
-      </div>
-      <Link
-        href={`/research?symbol=${encoded}`}
-        className={cn(buttonVariants({ variant: "accent", size: "sm" }), "h-6 px-2 text-[10px]")}
-      >
-        {t("symbol.cta.button")} <ChevronRight className="size-3" />
-      </Link>
-    </Card>
   );
 }
 

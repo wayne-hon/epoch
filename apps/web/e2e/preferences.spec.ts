@@ -12,18 +12,18 @@ test.describe("preferences", () => {
     await page.goto("/");
 
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(page.getByRole("heading", { name: /A 股总览|A股总览/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "市场", level: 1 })).toBeVisible();
     await expect(page.getByText(/合成行情/).first()).toBeVisible();
 
     await page.getByRole("button", { name: "偏好设置" }).click();
     await page.getByRole("button", { name: "English" }).click();
 
     await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-    await expect(page.getByRole("heading", { name: "A-share overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Market", level: 1 })).toBeVisible();
 
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-    await expect(page.getByRole("heading", { name: "A-share overview" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Market", level: 1 })).toBeVisible();
   });
 
   test("switches between dark and light themes without a flash", async ({ context, page }) => {
@@ -46,17 +46,12 @@ test.describe("preferences", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   });
 
-  test("translates navigation and the research workbench", async ({ context, page }) => {
+  test("translates navigation and agent research", async ({ context, page }) => {
     await pinPreferences(context, { locale: "zh", theme: "dark" });
     await page.goto("/research");
 
-    await expect(page.getByRole("heading", { name: "回测实验室" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /运行回测/ })).toBeVisible();
-
-    await page.getByRole("link", { name: "行情" }).first().click();
-    await expect(page.getByRole("heading", { name: "行情" })).toBeVisible();
-
-    await page.getByRole("link", { name: "研究助手" }).first().click();
+    await expect(page).toHaveURL(/\/agent$/);
+    await expect(page.getByRole("tab", { name: "轨迹" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "对话" })).toBeVisible();
   });
 });

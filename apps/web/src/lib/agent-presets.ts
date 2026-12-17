@@ -1,4 +1,4 @@
-import { API_URL, apiError, client, fetchJson } from "./api";
+import { API_URL, apiError, fetchJson } from "./api";
 
 export interface AgentPreset {
   id: string;
@@ -14,6 +14,7 @@ export interface AgentPreset {
 }
 
 export interface AgentToolInfo {
+  optIn?: boolean;
   name: string;
   label: string;
   labelZh?: string;
@@ -24,6 +25,7 @@ export interface AgentToolInfo {
 }
 
 export interface AgentSkillInfo {
+  prompt: string;
   id: string;
   name: string;
   nameEn?: string;
@@ -111,14 +113,4 @@ export async function deleteAgentPreset(id: string): Promise<void> {
     credentials: "include",
   });
   if (!response.ok) throw await apiError(response);
-}
-
-/** Session creation can bind an expert mode; omitted = standard. */
-export async function createAgentSessionWithPreset(presetId?: string | null): Promise<unknown> {
-  const response = await client.api.v1.agent.sessions.$post({
-    json: presetId === null || presetId === undefined ? {} : { presetId },
-  });
-  if (!response.ok) throw await apiError(response);
-  const body = await response.json();
-  return body.session;
 }

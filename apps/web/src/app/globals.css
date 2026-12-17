@@ -150,3 +150,48 @@
 html {
   overscroll-behavior-y: contain;
 }
+
+/* Shared motion tokens: enter only on mount, never on every quote update. */
+:root {
+  --motion-fast: 130ms;
+  --motion-enter: 190ms;
+  --motion-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes epoch-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion-enter,
+  details[open] > :not(summary) {
+    animation: epoch-enter var(--motion-enter) var(--motion-ease);
+  }
+  :where(button, a, select, summary):not([class*="transition"]) {
+    transition:
+      color var(--motion-fast),
+      background-color var(--motion-fast),
+      border-color var(--motion-fast);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}
+
+@media (min-width: 64rem) {
+  main:has([data-knowledge-desk]) + footer {
+    display: none;
+  }
+}

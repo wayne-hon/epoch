@@ -1,6 +1,6 @@
 import type { AgentMessage, AssistantMessage, ToolResultMessage } from "@epoch/agent";
 import { describe, expect, it } from "vitest";
-import { buildTrace, traceCounts } from "./trace-model";
+import { buildTrace, traceCounts, traceLane } from "./trace-model";
 
 function user(id: string, at: number, content: string): AgentMessage {
   return { id, timestamp: at, role: "user", content };
@@ -121,4 +121,23 @@ describe("buildTrace", () => {
     };
     expect(buildTrace([failed], {}, null)[0]?.status).toBe("error");
   });
+});
+
+it("restores persisted tool status and counts one failure per invocation", () => {
+  const items = buildTrace([
+    assistant(1, [{ type: "toolCall", id: "c", name: "get_candles", arguments: {} }]),
+    { ...toolResult("r", 2, "c", "failed"), isError: true },
+  ]);
+  expect(items[0]).toMatchObject({ status: "error", durationMs: 42, content: "failed" });
+  expect(traceCounts(items).errors).toBe(1);
+});
+
+it("separates request and execution, retaining model identity and token usage", () => {
+  const items = buildTrace([
+    user("u", 1, "test"),
+    assistant(2, [{ type: "toolCall", id: "c", name: "get_candles", arguments: {} }]),
+    toolResult("r", 3, "c", "ok"),
+  ]);
+  expect(items.map((item) => traceLane[item.kind])).toEqual([1, 2, 3]);
+  expect(items[1]).toMatchObject({ model: "mock", tokens: 0, status: "done" });
 });

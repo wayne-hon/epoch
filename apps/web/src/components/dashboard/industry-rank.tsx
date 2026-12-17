@@ -16,8 +16,6 @@ const INDUSTRY_ROW_HEIGHT = 20;
 const INDUSTRY_HEAD_HEIGHT = 18;
 /** Minimum space kept for the industry distribution strip under the table. */
 const DISTRIBUTION_MIN_HEIGHT = 36;
-/** Space kept for the two entrance cards under the distribution. */
-const ENTRANCES_HEIGHT = 26;
 
 /**
  * Right column, lower half: the industry ranking table plus the whole-market
@@ -49,7 +47,7 @@ export function IndustryRankPanel({
     max: 10,
     rowHeight: INDUSTRY_ROW_HEIGHT,
     headerHeight: INDUSTRY_HEAD_HEIGHT,
-    reserve: DISTRIBUTION_MIN_HEIGHT + ENTRANCES_HEIGHT,
+    reserve: DISTRIBUTION_MIN_HEIGHT,
   });
   const shown = rows.slice(0, visibleRows);
 
@@ -58,14 +56,6 @@ export function IndustryRankPanel({
       title={t("home.map.industryRank")}
       hint={t("home.map.rankHint", { count: rows.length })}
       badge={<SourceBadge source={source} asOf={asOf} cached={cached} />}
-      action={
-        <Link
-          href="/markets"
-          className="text-[9px] leading-4 text-faint transition-colors hover:text-accent"
-        >
-          {t("home.map.more")}
-        </Link>
-      }
       className={cn("order-7 min-h-0", className)}
       bodyClassName="flex min-h-0 flex-col"
     >
@@ -135,25 +125,8 @@ export function IndustryRankPanel({
         </div>
 
         <IndustryDistribution rows={rows} />
-
-        <div className="mt-1 grid shrink-0 grid-cols-2 gap-1">
-          <BoardEntry href="/cockpit" label={t("home.desk.boardCockpit")} />
-          <BoardEntry href="/markets" label={t("home.desk.boardMarkets")} />
-        </div>
       </div>
     </DeskPanel>
-  );
-}
-
-/** Compact entrance card shared with the old sentiment block. */
-function BoardEntry({ href, label }: { href: string; label: string }) {
-  return (
-    <Link
-      href={href}
-      className="flex items-center justify-between gap-1 rounded border border-border/60 bg-background/40 px-1.5 py-1 text-[9px] font-medium text-muted transition-colors hover:border-border-strong hover:text-foreground"
-    >
-      <span className="truncate">{label}</span>
-    </Link>
   );
 }
 

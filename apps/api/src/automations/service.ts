@@ -2,6 +2,7 @@ import {
   type AutomationCondition,
   type AutomationKind,
   type AutomationSchedule,
+  liveSession,
   matchesCondition,
   nextDailyRun,
   type QuoteSample,
@@ -23,6 +24,7 @@ import type { AutomationBody, AutomationDto } from "../contracts/automations";
 import type { TtlCache } from "../lib/cache";
 import { badRequest, notFound } from "../lib/errors";
 import { getSummaries, marketOfSymbol } from "../services/market";
+import { assertBinding, bindSession } from "./binding";
 
 /** Default polling cadence; fine-grained enough for a daily clock and a 12s quote cache. */
 export const AUTOMATION_TICK_MS = 30_000;
@@ -39,6 +41,7 @@ export function toAutomationDto(row: AgentAutomation): AutomationDto {
     condition: row.condition ?? null,
     nextRunAt: row.nextRunAt?.toISOString() ?? null,
     lastRunAt: row.lastRunAt?.toISOString() ?? null,
+    sessionId: row.sessionId,
     lastSessionId: row.lastSessionId,
     lastStatus: row.lastStatus,
     lastError: row.lastError,
@@ -61,7 +64,7 @@ function assertConfigured(
 }
 
 function assertEditable(row: AgentAutomation, userId: string | null): void {
-  if (userId !== null && row.userId !== userId) {
+  if (row.userId !== userId) {
     throw notFound(`Unknown automation "${row.id}"`);
   }
 }
@@ -78,12 +81,22 @@ export async function createAutomation(
   db: Parameters<typeof createAgentAutomation>[0],
   userId: string | null,
   body: AutomationBody,
+  agent: AgentService,
 ): Promise<AutomationDto> {
   const schedule = body.schedule ?? null;
   const condition = body.condition ?? null;
   assertConfigured(body.kind, schedule, condition);
   const now = new Date();
+  const sessionId = await bindSession(
+    db,
+    agent,
+    userId,
+    body.sessionId,
+    body.presetId ?? null,
+    `自动任务 · ${body.name}`,
+  );
   const row = await createAgentAutomation(db, {
+    sessionId,
     userId,
     name: body.name,
     kind: body.kind,
@@ -103,6 +116,7 @@ export async function updateAutomation(
   userId: string | null,
   id: string,
   patch: Partial<AutomationBody>,
+  agent: AgentService,
 ): Promise<AutomationDto> {
   const existing = await findAgentAutomation(db, id);
   if (existing === null) throw notFound(`Unknown automation "${id}"`);
@@ -114,7 +128,22 @@ export async function updateAutomation(
   assertConfigured(kind, schedule ?? null, condition ?? null);
 
   const now = new Date();
+  const preset = patch.presetId === undefined ? existing.presetId : patch.presetId;
+  const sessionId =
+    patch.sessionId === undefined
+      ? existing.sessionId
+      : await bindSession(
+          db,
+          agent,
+          userId,
+          patch.sessionId,
+          preset,
+          `自动任务 · ${patch.name ?? existing.name}`,
+        );
+  if (patch.sessionId === undefined && (patch.enabled === true || patch.presetId !== undefined))
+    await assertBinding(db, userId, sessionId, preset);
   const row = await updateAgentAutomation(db, id, userId, {
+    sessionId,
     ...(patch.name === undefined ? {} : { name: patch.name }),
     ...(patch.kind === undefined ? {} : { kind: patch.kind }),
     ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
@@ -151,34 +180,46 @@ export interface ExecuteDeps {
   agent: AgentService;
 }
 
-/** Creates the agent session and starts one prompt run for this automation. */
+const active = new Set<string>();
+/** Only the configured session may receive a scheduled or manual prompt. */
 export async function executeAutomation(
   deps: ExecuteDeps,
   row: AgentAutomation,
 ): Promise<{ sessionId: string }> {
   const startedAt = new Date();
+  const sessionId = await assertBinding(deps.db, row.userId, row.sessionId, row.presetId);
+  if (active.has(sessionId)) throw badRequest("会话正在启动其他任务");
+  active.add(sessionId);
   try {
-    const session = await deps.agent.createSession({
-      userId: row.userId,
-      title: `自动任务 · ${row.name}`,
-      presetId: row.presetId,
-    });
-    await deps.agent.prompt(session.id, row.prompt, "prompt", row.userId);
-    await markAgentAutomationRun(deps.db, row.id, {
-      lastRunAt: startedAt,
-      lastSessionId: session.id,
-      lastStatus: "running",
-      lastError: null,
-    });
-    return { sessionId: session.id };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    await markAgentAutomationRun(deps.db, row.id, {
-      lastRunAt: startedAt,
-      lastStatus: "failed",
-      lastError: message,
-    }).catch(() => {});
-    throw error;
+    const state = await deps.agent.getSession(sessionId, row.userId);
+    if (state.running) throw badRequest("会话正在运行");
+    const latest = await findAgentAutomation(deps.db, row.id);
+    if (
+      !latest ||
+      latest.sessionId !== sessionId ||
+      latest.updatedAt.getTime() !== row.updatedAt.getTime()
+    )
+      throw badRequest("任务配置已变更");
+    try {
+      await markAgentAutomationRun(deps.db, row.id, {
+        lastRunAt: startedAt,
+        lastSessionId: sessionId,
+        lastStatus: "running",
+        lastError: null,
+      });
+      await deps.agent.prompt(sessionId, row.prompt, "prompt", row.userId, row.id);
+      return { sessionId };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      await markAgentAutomationRun(deps.db, row.id, {
+        lastRunAt: startedAt,
+        lastStatus: "failed",
+        lastError: message,
+      }).catch(() => {});
+      throw error;
+    }
+  } finally {
+    active.delete(sessionId);
   }
 }
 
@@ -210,6 +251,7 @@ export interface AutomationSchedulerDeps extends ExecuteDeps {
   cache: TtlCache;
   logger: Logger;
   intervalMs?: number;
+  observe?: (work: () => Promise<void>) => Promise<void>;
   now?: () => Date;
   /** Test seam: read the condition quote without touching market storage. */
   quoteFor?: (symbol: string) => Promise<QuoteSample | null>;
@@ -223,6 +265,10 @@ export interface AutomationSchedulerDeps extends ExecuteDeps {
  * (otherwise a permanently failing rule would retry every 30s forever).
  */
 export async function tickAutomations(deps: AutomationSchedulerDeps): Promise<void> {
+  const { tickFlows } = await import("./auction-flow");
+  await tickFlows(deps, deps.now?.().getTime()).catch((error) =>
+    deps.logger.error({ error }, "auction flow failed"),
+  );
   const now = (deps.now ?? (() => new Date()))();
   const rows = await listEnabledAgentAutomations(deps.db);
 
@@ -247,6 +293,8 @@ export async function tickAutomations(deps: AutomationSchedulerDeps): Promise<vo
       }
 
       if (row.kind === "condition" && row.condition !== null) {
+        const market = marketOfSymbol(row.condition.symbol);
+        if (market && !liveSession(market, now).live) continue;
         const quote = await (deps.quoteFor?.(row.condition.symbol) ??
           quoteFor(deps.db, deps.cache, row.condition.symbol));
         if (quote === null) continue;
@@ -276,14 +324,14 @@ export function startAutomationScheduler(deps: AutomationSchedulerDeps): () => v
   const run = (): void => {
     if (stopped || busy) return;
     busy = true;
-    tickAutomations(deps)
+    (deps.observe ? deps.observe(() => tickAutomations(deps)) : tickAutomations(deps))
       .catch((error: unknown) => deps.logger.error({ error }, "automation scheduler tick failed"))
       .finally(() => {
         busy = false;
       });
   };
 
-  const timer = setInterval(run, intervalMs);
+  const timer = setInterval(run, deps.observe ? 5000 : intervalMs);
   timer.unref?.();
   run();
 

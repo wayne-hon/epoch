@@ -8,6 +8,7 @@
 
 export * from "./agent";
 export * from "./compaction";
+export * from "./live-tools";
 export * from "./messages";
 export { type CompleteTextResult, completeText } from "./providers/complete";
 export { createMockProvider, MOCK_MODEL } from "./providers/mock";

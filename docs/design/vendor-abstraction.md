@@ -1,8 +1,12 @@
-﻿# capability / vendor 抽象
+# capability / vendor 抽象
 
-> 状态：现行 | 最后核对：2026-12-06 | 相关代码：`packages/datasource/src/{vendors,capabilities,client}.ts`、`packages/datasource/src/endpoints/`
+> 依据：[`capabilities.ts`](../../packages/datasource/src/capabilities.ts) · [`vendors.ts`](../../packages/datasource/src/vendors.ts) · [客户端](../../packages/datasource/src/client.ts) · [历史导入](../../packages/db/src/scripts/ingest-datasource.ts) · [每日更新](../../packages/db/src/scripts/ingest-daily.ts) · [导入契约](../../packages/db/src/scripts/__tests__/ingest-datasource.test.ts)
 
 ## 结论 / 契约
+
+同一能力下，默认优先使用已配置、未禁用且未被阻断的必盈。按[客户端](../../packages/datasource/src/client.ts)返回的 `usedId` 判断实际来源，不能用采购顺序替代。能力缓存键包含实际解析出的有序端点链，切换优先级或禁用后不会复用旧链数据。
+
+[历史导入](../../packages/db/src/scripts/ingest-datasource.ts)和[每日更新](../../packages/db/src/scripts/ingest-daily.ts)默认使用 `equity.daily.cn`，可用 `INGEST_DAILY_ENDPOINT` 显式指定。京市不能拿沪深专用窗口补缺；每日更新不把不复权结果写入前复权序列。验证：`pnpm --filter @epoch/db test src/scripts/__tests__/ingest-datasource.test.ts`。
 
 **业务只依赖「能力」，厂商可插拔。** 换源（免费 → 付费、主源被封 → 备用源）是改元数据 + 环境变量，不是改业务调用点。
 
@@ -14,7 +18,7 @@ Capability 解析（capabilities.ts）
     │  读 vendor 元数据 + endpoint tier + fallbacks + pin + env
     ▼
 Vendor endpoint 链（按优先级排序的 endpoint id）
-    │  cn.equity.daily_tushare → cn.equity.daily_tx → cn.equity.kline_sina → cn.equity.daily
+    │  cn.equity.daily_biying → 其余可用提供方 → 备用源（示意）
     ▼
 执行层（execute.ts：降级链、HostGovernor、缓存、错误分类）
     ▼
@@ -140,7 +144,7 @@ resolveCapabilityChain("equity.daily.cn", { env: process.env }).primary;
 1. **先加新 endpoint，不删旧 endpoint**：旧 id 是稳定白名单，删掉会破坏调用方；新能力通过 capability 暴露。
 2. **对齐口径再切主源**：形状、复权、单位、行数上限、空窗口表达全部对齐后才允许排到链首；不一致就先作备胎（`probation` 或较低厂商优先级）。
 3. **让解析器排序，不改调用点**：`VENDOR_PRIORITY` / 凭据决定新源排第几；业务继续调用 capability。
-4. **观察 `usedId` / `degraded` / `attempts`**：确认链首选择符合预期，且缓存没有跨源污染（缓存键按 capability 隔离）。
+4. **观察 `usedId` / `degraded` / `attempts`**：确认链首选择符合预期，且缓存没有跨源污染（缓存键按能力及解析链隔离）。
 5. **下线旧源时只动优先级**：旧 endpoint 保留在注册表（白名单稳定），用 `VENDOR_DISABLE` 或 pin 让它退出主路径即可；datasource 包本身无需删除 id。
 
 ### 口径与契约要求（换源时的硬约束）
@@ -162,7 +166,7 @@ resolveCapabilityChain("equity.daily.cn", { env: process.env }).primary;
 - 业务侧要么只依赖“形状 + 单位”稳定的能力，要么读 `vendor`/`usedId` 决定是否接受该口径；
 - endpoint 的 `notes` 是给人和 agent 看的口径声明，换源必须同步改它；
 - 付费源的 `status`/`requiresEnv` 只表达“能不能用”，**不表达质量**；质量仍由 tier 表达。
-- 免费额度但需要 API key 的厂商（如 `fuyao`）同样用 `requiresEnv` 声明就绪性，但 `costTier` 仍是 `free`：它不享有“付费源排最前”的特权，只决定解析期是否可用；要前移必须显式 `VENDOR_PRIORITY`。
+- 免费额度但需要 API key 的厂商（如 `fuyao`）同样用 `requiresEnv` 声明就绪性，但 `costTier` 仍是 `free`：它不享有“付费源排最前”的特权，只决定解析期是否可用；默认偏好列表中排在必盈之后，可用 `VENDOR_PRIORITY` 调整。
 - 凭据放在 **URL 路径**里的厂商（如 `biying` 的 licence）必须把「URL 即密钥」当硬约束：endpoint 不打印请求 URL、错误消息不回显凭据、`sourceUrl` 只用不带凭据的路径前缀，探测/日志/文档也不得粘贴真实 URL。
 
 ### 失败语义
@@ -201,7 +205,7 @@ resolveCapabilityChain("equity.daily.cn", { env: process.env }).primary;
 
 - `pnpm --filter @epoch/datasource test`：vendor 元数据/状态解析、`requiresEnv` 缺失、`VENDOR_DISABLE`/`VENDOR_PRIORITY`、标注完整性、链顺序（fallback/paid 优先/pin blocked/全 blocked）、client 的 capability 与旧 endpoint 双路径、缓存键隔离；全部离线。
 - 内部接口清单以 `builtinCatalog` 为准：`packages/datasource/src/endpoints/index.ts`；capability 以 `listCapabilities()` 实时生成，不在此手抄。
-- 线上可用性以 [probe-report.json](../data/probe-report.json) 与 pin 文件为准。
+- 线上可用性以 [探针报告与排障](../operations/probe-operations.md) 与 pin 文件为准。
 
 ## 边界与非目标
 

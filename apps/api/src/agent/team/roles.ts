@@ -379,7 +379,7 @@ export function createAgentRoleRunner(options: AgentRoleRunnerOptions): RoleRunn
     return { model: { ...model, id: route.model, label: route.model }, audit };
   }
 
-  return async (role, prompt, _context, onUsage) => {
+  return async (role, prompt, _context, onUsage, signal) => {
     const resolved = resolveRoleModel(role);
     const agent = new Agent({
       systemPrompt: ROLE_SYSTEM_PROMPTS[role],
@@ -392,7 +392,14 @@ export function createAgentRoleRunner(options: AgentRoleRunnerOptions): RoleRunn
     });
 
     try {
-      await agent.prompt(prompt);
+      signal?.throwIfAborted();
+      const abort = () => agent.abort();
+      signal?.addEventListener("abort", abort, { once: true });
+      try {
+        await agent.prompt(prompt);
+      } finally {
+        signal?.removeEventListener("abort", abort);
+      }
     } finally {
       // Measured from this call's own transcript: every role call is a fresh
       // agent, so the replay total is this role's spend, not a running session.

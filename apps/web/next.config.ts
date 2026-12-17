@@ -11,6 +11,17 @@ if (existsSync(rootEnvPath)) {
 }
 
 const nextConfig: NextConfig = {
+  async redirects() {
+    return [
+      { source: "/markets", destination: "/", permanent: false },
+      { source: "/cockpit", destination: "/watchlist", permanent: false },
+      ...["/research", "/validation", "/team", "/workbench"].map((source) => ({
+        source,
+        destination: "/agent",
+        permanent: false,
+      })),
+    ];
+  },
   // Workspace packages ship TypeScript source; let Next compile them.
   transpilePackages: ["@epoch/ui", "@epoch/core"],
   typedRoutes: false,

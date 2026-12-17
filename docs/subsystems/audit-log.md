@@ -1,6 +1,6 @@
 # 审计日志与策略生命周期
 
-> 本轮主题：补齐「横切能力」中的**审计**——谁在什么时候、从哪个请求、对哪条记录做了什么；以及被审计的**策略生命周期**（状态机 + 墓地）。
+> 依据：[`audit.ts`](../../apps/api/src/routes/audit.ts) · [`audit.ts`](../../packages/db/src/repositories/audit.ts) · [`lifecycle.ts`](../../packages/quant/src/lifecycle.ts)
 
 ## 一、审计日志为什么必须只追加
 
@@ -138,13 +138,6 @@ draft → probation → active → weighted
 | GET  | `/api/v1/research/strategies/graveyard?limit=&offset=` | 墓地列表（时间倒序，同时间按 strategyId 升序稳定）                      |
 
 `/strategies/graveyard` 是字面路径，注册在 `/strategies/{id}` 之前，避免被参数路由吞掉。
-
-## 六、测试
-
-- `packages/db/src/__tests__/audit.test.ts`（6 条）：追加/读回、系统 actor 空 payload、四类过滤、倒序 + limit/offset、非法 action/entity 抛错且不增长、模块只导出 append/list。
-- `packages/db/src/__tests__/strategy.test.ts`（10 条）：首次创建、完整阶梯、降权回退、非法迁移不写库、retired 终态、未知策略、运行时非法状态拒绝、墓地按因去重/多因、埋葬不改状态、空 evidence 拒绝、墓地倒序与唯一性。
-- `apps/api/src/routes/registry.test.ts`：`registry.register` / `strategy.transition` / `strategy.bury` / `experiment.validate` 四类审计、过滤分页、401 鉴权、OpenAPI 路径。
-- 全量：**db 80 passed / api 147 passed / 全仓 typecheck 10 workspace 绿**。
 
 ## 七、边界与下一步
 

@@ -1,8 +1,4 @@
-import {
-  createDatasourceClient,
-  DatasourceError,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import { DatasourceError } from "@epoch/datasource";
 import { type Db, findInstrumentBySymbol, getCandles } from "@epoch/db";
 import { z } from "zod";
 import type {
@@ -12,6 +8,7 @@ import type {
   InstrumentProfileQuoteBlock,
   InstrumentProfileStatsBlock,
 } from "../contracts";
+import { marketData } from "../datasource/client";
 import type { TtlCache } from "../lib/cache";
 import { notFound } from "../lib/errors";
 
@@ -25,7 +22,7 @@ import { notFound } from "../lib/errors";
  *   degrades to `{ status: "unavailable", note }`, so one blocked upstream never
  *   takes the whole page down.
  * - **No second cache.** Quote and announcements ride on the interface layer's
- *   own TTL cache (`cn.quote.sina` = 5s, `cn.equity.announcements` = 60s, keys
+ *   own TTL cache (`quote.snapshot.cn`, `cn.equity.announcements` = 60s, keys
  *   derived from normalised params). Only the DB read for `history` is wrapped
  *   in the request cache (60s), because candles are not an interface-layer call.
  * - **No invented numbers.** Fields without a source (`pe`, `pb`, …) are simply
@@ -34,16 +31,7 @@ import { notFound } from "../lib/errors";
  */
 
 /** Interface-layer quote snapshot; 2s TTL lives on the endpoint definition. */
-const QUOTE_ENDPOINT = "cn.quote.sina";
-/**
- * Biying single-symbol snapshot (`canonical quote.snapshot.cn` member) — the only
- * registered source that prints valuation fields for one stock: `pe`, `sjl`
- * (P/B), `hs` (turnover rate), `zf` (amplitude), `sz` (total cap), `lt`
- * (free-float cap). The endpoint id is used directly because the capability
- * resolver keeps the cheaper certified Sina feed as the default primary; if
- * Biying later becomes primary, this call can move to the capability unchanged.
- */
-const VALUATION_ENDPOINT = "cn.equity.quote_biying";
+const QUOTE_ENDPOINT = "quote.snapshot.cn";
 /** CNINFO announcement search; 60s TTL lives on the endpoint definition. */
 const ANNOUNCEMENTS_ENDPOINT = "cn.equity.announcements";
 /** Daily bars summarised into the 52-week block (≈ 52 trading weeks). */
@@ -79,7 +67,7 @@ export interface InstrumentProfileClient {
     id: string,
     params?: Record<string, unknown>,
     options?: { cache?: boolean; timeoutMs?: number },
-  ): Promise<{ data: unknown }>;
+  ): Promise<{ data: unknown; usedId?: string; degraded?: boolean }>;
 }
 
 /**
@@ -103,7 +91,9 @@ export interface InstrumentProfileDeps {
 }
 
 /** Normalised quote payload, a defensive copy of the endpoint's response shape. */
-const SinaQuoteSchema = z.object({
+const ProfileQuoteSchema = z.object({
+  symbol: z.string().optional(),
+  timestamp: z.iso.datetime({ offset: true }).optional(),
   open: z.number().nonnegative(),
   prevClose: z.number().nonnegative(),
   price: z.number().nonnegative(),
@@ -150,19 +140,8 @@ const CninfoAnnouncementsSchema = z.object({
 
 let defaultClient: InstrumentProfileClient | null = null;
 
-/**
- * Process-wide interface-layer client.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the API boot path that registers the same
- * catalog when the datasource routes are imported.
- */
 export function resolveInstrumentProfileClient(): InstrumentProfileClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return defaultClient ?? marketData;
 }
 
 /** True once a caller substituted the client (tests / probe runs). */
@@ -238,31 +217,51 @@ async function loadQuote(
   client: InstrumentProfileClient,
   symbol: string,
   nowMs: number,
-): Promise<InstrumentProfileQuoteBlock> {
+): Promise<{ quote: InstrumentProfileQuoteBlock; valuation?: ValuationSnapshot }> {
   try {
     // Default `cache: true` reuses the endpoint's 2s TTL entry (and its
     // in-flight coalescing), which is exactly the freshness a quote needs.
-    const run = await client.run(QUOTE_ENDPOINT, { symbol }, { timeoutMs: UPSTREAM_TIMEOUT_MS });
-    const parsed = SinaQuoteSchema.safeParse(run.data);
-    if (!parsed.success) {
-      return { status: "unavailable", note: "Realtime quote payload failed validation." };
+    const run = await client.run(
+      symbol.endsWith(".BJ") ? "quote.snapshot.bse.cn" : QUOTE_ENDPOINT,
+      { symbol },
+      { timeoutMs: UPSTREAM_TIMEOUT_MS },
+    );
+    const raw = run.data as Record<string, unknown>;
+    const parsed = ProfileQuoteSchema.safeParse({
+      ...raw,
+      prevClose: raw.prevClose ?? raw.previousClose,
+    });
+    if (!parsed.success || (parsed.data.symbol && parsed.data.symbol !== symbol)) {
+      return {
+        quote: { status: "unavailable", note: "Realtime quote payload failed validation." },
+      };
     }
     const quote = parsed.data;
+    const valuation = BiyingValuationSchema.safeParse(raw);
     return {
-      status: "ok",
-      data: {
-        open: quote.open,
-        prevClose: quote.prevClose,
-        price: quote.price,
-        high: quote.high,
-        low: quote.low,
-        volume: quote.volume,
-        amount: quote.amount,
-        timestamp: quoteTimestamp(quote, nowMs),
+      valuation: valuation.success ? valuation.data : undefined,
+      quote: {
+        status: "ok",
+        usedId: run.usedId,
+        degraded: run.degraded,
+        data: {
+          open: quote.open,
+          prevClose: quote.prevClose,
+          price: quote.price,
+          high: quote.high,
+          low: quote.low,
+          volume: quote.volume,
+          amount: quote.amount,
+          timestamp:
+            quote.timestamp ??
+            (z.iso.datetime({ offset: true }).safeParse(quote.time).success
+              ? quote.time!
+              : quoteTimestamp(quote, nowMs)),
+        },
       },
     };
   } catch (error) {
-    return { status: "unavailable", note: failureNote("Realtime quote", error) };
+    return { quote: { status: "unavailable", note: failureNote("Realtime quote", error) } };
   }
 }
 
@@ -339,30 +338,6 @@ async function loadHistory(
     };
   } catch {
     return { status: "unavailable", note: "Stored price history could not be read." };
-  }
-}
-
-/**
- * Valuation snapshot from Biying's single-symbol feed.
- *
- * A failure (no licence, vendor blocked, malformed payload) returns `undefined`
- * and the stats block falls back to the stored share count; it never fails the
- * profile. Fields the vendor omits stay omitted.
- */
-async function loadValuation(
-  client: InstrumentProfileClient,
-  symbol: string,
-): Promise<ValuationSnapshot | undefined> {
-  try {
-    const run = await client.run(
-      VALUATION_ENDPOINT,
-      { symbol },
-      { timeoutMs: UPSTREAM_TIMEOUT_MS },
-    );
-    const parsed = BiyingValuationSchema.safeParse(run.data);
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -546,14 +521,11 @@ async function resolveAdhocName(
       if (code !== undefined && name !== undefined && name.length > 0) map.set(code, name);
     }
   };
-  for (const endpoint of ["equity.universe.cn", "cn.equity.universe_biying"]) {
-    try {
-      const run = await client.run(endpoint, {}, { timeoutMs: 25_000 });
-      collect(run.data);
-      if (map.has(symbol)) break;
-    } catch {
-      // Try the next source; the name is cosmetic, the page must still render.
-    }
+  try {
+    const run = await client.run("equity.universe.cn", {}, { timeoutMs: 25_000 });
+    collect(run.data);
+  } catch {
+    // The capability has already tried its eligible sources. Do not retry BY.
   }
   if (map.size > 0) nameCache = { at: nowMs, map };
   return map.get(symbol) ?? symbol;
@@ -620,7 +592,7 @@ async function getAdhocProfile(
   client: InstrumentProfileClient,
   nowMs: number,
 ): Promise<InstrumentProfile> {
-  const [name, quote, history, announcements, valuation] = await Promise.all([
+  const [name, { quote, valuation }, history, announcements] = await Promise.all([
     resolveAdhocName(client, symbol, nowMs),
     loadQuote(client, symbol, nowMs),
     loadVendorHistory(client, symbol, nowMs),
@@ -628,7 +600,6 @@ async function getAdhocProfile(
       status: "unavailable" as const,
       note: "未入库标的没有机构代码（orgId），公告暂不可取；入库后自动出现。",
     }),
-    loadValuation(client, symbol),
   ]);
 
   const exchange = symbol.endsWith(".SH") ? "SSE" : symbol.endsWith(".SZ") ? "SZSE" : "BSE";
@@ -693,13 +664,10 @@ async function buildInstrumentProfile(
     return getAdhocProfile(normalized, client, nowMs);
   }
 
-  // The four sources are independent: fan out, then assemble. `Promise.all` is
-  // safe because each loader catches its own failures (history included).
-  const [quote, history, announcements, valuation] = await Promise.all([
+  const [{ quote, valuation }, history, announcements] = await Promise.all([
     loadQuote(client, row.symbol, nowMs),
     loadHistory(db, row.id, row.symbol, deps.cache, nowMs),
     loadAnnouncements(client, row.symbol, nowMs),
-    loadValuation(client, row.symbol),
   ]);
 
   return {

@@ -6,6 +6,11 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./live-tools": "./src/live-tools.ts",
+    "./capabilities": "./src/capabilities.ts",
+    "./workspace": "./src/workspace.ts",
+    "./knowledge": "./src/knowledge.ts",
+    "./report": "./src/report.ts",
     "./providers/openai": "./src/providers/openai.ts",
     "./providers/mock": "./src/providers/mock.ts"
   },

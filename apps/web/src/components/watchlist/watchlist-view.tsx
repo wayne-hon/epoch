@@ -39,6 +39,7 @@ import {
   quotesQuery,
   watchlistsQuery,
 } from "@/lib/queries";
+import { AddSymbolControl } from "./add-symbol-control";
 import { ChartArea } from "./chart-area";
 import { FadeIn, TableSkeleton } from "./loading";
 import {
@@ -143,7 +144,7 @@ export function WatchlistView() {
     [watchlists.data, local.state],
   );
   const symbols = useMemo(() => watchlistSymbols(groups), [groups]);
-  const polling = useLivePolling("overview", "cn");
+  const polling = useLivePolling("quote", "cn");
   const chunks = useMemo(() => chunkSymbols(symbols, MAX_BATCH_SYMBOLS), [symbols]);
 
   const quoteQueries = useQueries({
@@ -157,11 +158,19 @@ export function WatchlistView() {
   });
   const trendQueries = useQueries({
     queries: chunks.map((chunk) =>
-      marketSparklineQuery(chunk, TREND_POINTS, { staleTime: 60_000 }),
+      marketSparklineQuery(chunk, TREND_POINTS, {
+        staleTime: 60_000,
+        enabled: polling.visible,
+        refetchInterval: polling.polling ? 60_000 : false,
+      }),
     ),
   });
   const treemap = useQuery({
-    ...marketTreemapQuery("watchlist", 60, { staleTime: 120_000 }),
+    ...marketTreemapQuery("watchlist", 60, {
+      staleTime: 30_000,
+      enabled: polling.visible,
+      refetchInterval: polling.polling ? 30_000 : false,
+    }),
     retry: 1,
   });
 
@@ -430,7 +439,7 @@ export function WatchlistView() {
             {t("watchlist.source.cached")} {treemapAsOf}
           </span>
         ) : null}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={refreshAll}
@@ -451,6 +460,18 @@ export function WatchlistView() {
             <Plus className="size-3" aria-hidden />
             {t("watchlist.group.new")}
           </button>
+          <AddSymbolControl
+            groups={groups}
+            local={local}
+            pending={pending}
+            onAdded={(id) =>
+              setCollapsed((previous) => {
+                const next = new Set(previous);
+                next.delete(id);
+                return next;
+              })
+            }
+          />
         </div>
       </div>
 
@@ -533,7 +554,7 @@ export function WatchlistView() {
             <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
               {pending ? (
                 <TableSkeleton rows={8} />
-              ) : watchlists.isError ? (
+              ) : watchlists.isError && !groups.length ? (
                 <div className="p-3">
                   <ErrorState error={watchlists.error} onRetry={() => void watchlists.refetch()} />
                 </div>

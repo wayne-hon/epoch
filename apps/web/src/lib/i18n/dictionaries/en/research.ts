@@ -52,7 +52,7 @@ export const research = {
   "validation.variants.summary": "k_eff {kEffective} · U {score}",
   "validation.notes.title": "Findings and limits",
   "validation.disclaimer":
-    "A validation report is a historical simulation, not investment advice. GATE 02/03 require real paper trading and live fills; the system will not fake a pass.",
+    "A validation report is a historical simulation, not investment advice. Do not infer later gate approval without independent evidence.",
   "validation.quality.title": "Data quality",
   "validation.snapshot.title": "As-of snapshot for this run",
   "validation.snapshot.subtitle":

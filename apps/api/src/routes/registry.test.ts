@@ -378,6 +378,7 @@ describe("validation wiring", () => {
     expect(entry.seed).toBe(0);
     expect(entry.config).toEqual({
       engine: "walk_forward",
+      executionVersion: 2,
       symbol: SYMBOL,
       // The validate route's body schema materialises its declared defaults, so
       // these are exactly the grids the engine consumed for `{}` overrides.

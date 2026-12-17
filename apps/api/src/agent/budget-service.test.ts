@@ -1,5 +1,5 @@
 import { MOCK_MODEL, type StreamEvent } from "@epoch/agent";
-import { createDatabase, type DatabaseHandle } from "@epoch/db";
+import { createDatabase, type DatabaseHandle, schema } from "@epoch/db";
 import pino from "pino";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../app";
@@ -104,6 +104,27 @@ describe("agent session budget", () => {
     expect(error.details).toMatchObject({ limit: 2, used: 3, remaining: 0 });
   });
 
+  it("checks the budget again before continuing a tool loop", async () => {
+    let requests = 0;
+    const provider = providerWithUsage(3);
+    provider.streamFn = async function* () {
+      requests++;
+      yield { type: "tool_call_start", index: 0, id: "test", name: "unavailable" };
+      yield { type: "tool_call_end", index: 0, arguments: "{}" };
+      yield { type: "done", stopReason: "toolUse", usage: { totalTokens: 3 } };
+    };
+    const service = createService(provider, 3);
+    const session = await service.createSession({});
+    await runOnce(service, session.id);
+    const view = await service.getSession(session.id, null);
+    expect(requests).toBe(1);
+    expect(view.budget.used).toBe(3);
+    expect(view.messages.at(-1)).toMatchObject({
+      stopReason: "error",
+      errorMessage: expect.stringContaining("budget exhausted"),
+    });
+  });
+
   it("estimates spend when the provider omits usage and marks it estimated", async () => {
     const service = createService(providerWithoutUsage(), 0);
     const session = await service.createSession({});
@@ -186,4 +207,25 @@ describe("agent session budget", () => {
     expect(rejectedBody.error.requestId).toBeTruthy();
     expect(rejectedBody.error.details).toMatchObject({ limit: 2, remaining: 0 });
   });
+});
+
+it("keeps charged tokens, archives outputs and drops prior instructions across a daily rollover", async () => {
+  const service = createService(providerWithUsage(5));
+  await handle.db
+    .insert(schema.users)
+    .values({ id: "researcher", name: "researcher", email: "researcher@example.invalid" });
+  const s = await service.createSession({ userId: "researcher", presetId: "dragon" });
+  await service.prompt(s.id, "yesterday only", "prompt", "researcher");
+  await service.waitForIdle(s.id);
+  await service.rollover(s.id, "researcher", "paired evidence");
+  const reloaded = createService(providerWithUsage(5));
+  const view = await reloaded.getSession(s.id, "researcher");
+  expect(view.messages.map((m) => m.role)).toEqual(["system", "summary"]);
+  expect(view.budget.used).toBe(5);
+  expect(await reloaded.files(s.id, "researcher")).toMatchObject([{ content: "ok" }]);
+  await expect(reloaded.files(s.id, null)).rejects.toMatchObject({ status: 403 });
+  await reloaded.deleteSession(s.id, "researcher");
+  expect(
+    (await handle.db.select().from(schema.agentCompactions)).some((c) => c.sessionId === s.id),
+  ).toBe(false);
 });

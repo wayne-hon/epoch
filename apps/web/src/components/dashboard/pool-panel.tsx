@@ -4,12 +4,12 @@ import { formatPercent } from "@epoch/core";
 import { cn } from "@epoch/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatPoolRow, type PoolColumn, poolColumns } from "@/components/cockpit/pool-model";
 import { type TranslationKey, useI18n } from "@/lib/i18n";
 import type { MarketPoolRow } from "@/lib/queries";
 import { shortDate } from "./desk-model";
 import { SourceBadge } from "./freshness";
 import { DeskPanel } from "./panel";
+import { formatPoolRow, type PoolColumn, poolColumns } from "./pool-model";
 import { useDeskRowCount } from "./use-desk-rows";
 
 /** Where the limit-up rows came from, mirroring the cockpit's source labels. */
@@ -23,15 +23,15 @@ export const DESK_TABLE_HEAD_HEIGHT = 18;
 const LADDER_MIN_HEIGHT = 46;
 
 const COLUMN_KEYS: Record<PoolColumn, TranslationKey> = {
-  name: "cockpit.table.name",
-  price: "cockpit.table.price",
-  change: "cockpit.table.change",
-  boardCount: "cockpit.table.boardCount",
-  sealTime: "cockpit.table.sealTime",
-  sealAmount: "cockpit.table.sealAmount",
-  brokenCount: "cockpit.table.brokenCount",
-  turnoverRate: "cockpit.table.turnoverRate",
-  amount: "cockpit.table.amount",
+  name: "home.pool.name",
+  price: "home.pool.price",
+  change: "home.pool.change",
+  boardCount: "home.pool.boardCount",
+  sealTime: "home.pool.sealTime",
+  sealAmount: "home.pool.sealAmount",
+  brokenCount: "home.pool.brokenCount",
+  turnoverRate: "home.pool.turnoverRate",
+  amount: "home.pool.amount",
 };
 
 /**
@@ -88,14 +88,6 @@ export function PoolPanel({
       title={t("home.desk.pools")}
       hint={t("home.desk.poolsTop", { count: 12 })}
       badge={<SourceBadge source={source === "biying" ? "pools" : "boards"} asOf={date} cached />}
-      action={
-        <Link
-          href="/cockpit"
-          className="text-[9px] leading-4 text-faint transition-colors hover:text-accent"
-        >
-          {t("home.map.tickerMore")}
-        </Link>
-      }
       className={cn("order-6 min-h-0", className)}
       bodyClassName="flex min-h-0 flex-col"
     >

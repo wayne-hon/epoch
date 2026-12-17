@@ -17,6 +17,9 @@ import {
 import { registerValidationEvidence } from "../services/registry";
 import { validateExperiment } from "../services/research";
 import { executeValidation } from "../services/validation";
+import { discoveryTool } from "./discovery";
+import { dragonTools } from "./dragon";
+import { filters, screen } from "./screen";
 
 const intervalSchema = z.enum(["1h", "1d", "1w", "1M"]).describe("Candle interval");
 const marketSchema = z
@@ -26,6 +29,14 @@ const marketSchema = z
 
 export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
   const { db, cache } = deps;
+  const screener = defineTool({
+    name: "screen_market",
+    label: "Market screen",
+    description:
+      "Rank non-index instruments by change or volume on the latest available local quote day, using stored summaries. Optional sector, minVolume and change bounds (fractions). Report date, coverage, filters and missing data; never imply live coverage.",
+    parameters: filters,
+    execute: async (query) => screen(await getSummaries(db, cache, query.market), query),
+  });
 
   const marketOverview = defineTool({
     name: "get_market_overview",
@@ -70,8 +81,11 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
     description:
       "Find instruments by symbol, company name or sector across all markets. A-share symbols look like 600519.SH / 000001.SZ.",
     parameters: z.object({
-      query: z.string().min(1).describe("Symbol, company name or sector fragment"),
-      market: z.string().min(1).optional().describe("Optional market filter: cn, us, hk or crypto"),
+      query: z.string().trim().min(1).max(120).describe("Symbol, company name or sector fragment"),
+      market: z
+        .enum(["cn", "us", "hk", "crypto"])
+        .optional()
+        .describe("Optional market filter: cn, us, hk or crypto"),
       limit: z.number().int().min(1).max(20).default(8),
     }),
     execute: async ({ query, market, limit }) => {
@@ -122,6 +136,7 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
         lotSize: detail.lotSize,
         priceLimitPct: detail.priceLimitPct,
         price: detail.quote.price,
+        asOf: detail.quote.updatedAt,
         change: detail.quote.change,
         changePercent: detail.quote.changePercent,
         dayRange: [detail.stats.low, detail.stats.high],
@@ -166,15 +181,44 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
         from: first.time,
         to: last.time,
         last: last.close,
-        changePercent: first.close === 0 ? 0 : last.close / first.close - 1,
+        changePercent: first.close > 0 ? last.close / first.close - 1 : null,
         high: Math.max(...candles.map((candle) => candle.high)),
         low: Math.min(...candles.map((candle) => candle.low)),
         recent: candles.slice(-20).map((candle) => ({
-          time: candle.time.slice(0, 10),
+          time: candle.time,
+          open: candle.open,
+          high: candle.high,
+          low: candle.low,
+          volume: candle.volume,
           close: candle.close,
         })),
       };
-      return { content: JSON.stringify(payload), details: payload as unknown as JsonValue };
+      return {
+        content: JSON.stringify(payload),
+        details: {
+          ...payload,
+          report: {
+            version: 1,
+            source: `${payload.symbol} · ${interval} · get_candles`,
+            from: first.time,
+            to: last.time,
+            blocks: [
+              {
+                kind: "candles",
+                interval,
+                bars: candles.map(({ time, open, high, low, close, volume }) => ({
+                  time,
+                  open,
+                  high,
+                  low,
+                  close,
+                  volume,
+                })),
+              },
+            ],
+          },
+        } as unknown as JsonValue,
+      };
     },
   });
 
@@ -215,15 +259,39 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
       const payload = {
         symbol: normalized,
         interval,
+        asOf: candles.at(-1)?.time,
         close,
         sma20,
         sma50,
         sma200,
         rsi14,
         macd: { macd, signal, histogram },
-        trend,
+        trend: sma50 == null ? null : trend,
       };
-      return { content: JSON.stringify(payload), details: payload as unknown as JsonValue };
+      return {
+        content: JSON.stringify(payload),
+        details: {
+          ...payload,
+          report: {
+            version: 1,
+            source: `${normalized} · ${interval} · get_indicators`,
+            from: candles[0]?.time,
+            to: payload.asOf,
+            blocks: [
+              {
+                kind: "table",
+                columns: ["SMA20", "SMA50", "SMA200", "RSI14", "MACD", "Signal", "Histogram"].map(
+                  (label) => ({ label, format: "number" }),
+                ),
+                rows: [[sma20, sma50, sma200, rsi14, macd, signal, histogram]],
+                total: 1,
+                eligible: 1,
+                matched: 1,
+              },
+            ],
+          },
+        } as unknown as JsonValue,
+      };
     },
   });
 
@@ -240,6 +308,8 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
       feeBps: z.number().min(0).max(100).default(5),
     }),
     execute: async ({ symbol, fast, slow, initialCapital, feeBps }) => {
+      if (fast >= slow)
+        return { content: "Invalid periods: fast must be less than slow", isError: true };
       const result = await executeBacktest(db, {
         symbol: symbol.trim().toUpperCase(),
         interval: "1d",
@@ -256,7 +326,32 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
         finalEquity: result.equityCurve.at(-1)?.equity ?? initialCapital,
         benchmarkFinal: result.equityCurve.at(-1)?.benchmark ?? initialCapital,
       };
-      return { content: JSON.stringify(payload), details: payload as unknown as JsonValue };
+      const curve = result.equityCurve;
+      const count = Math.min(300, curve.length);
+      const samples =
+        count < 2
+          ? []
+          : Array.from(
+              { length: count },
+              (_, i) => curve[Math.round((i * (curve.length - 1)) / (count - 1))]!,
+            );
+      const report = {
+        version: 1,
+        source: `${result.symbol} · run_backtest · ${payload.strategy}`,
+        from: curve[0]?.time ?? "",
+        to: curve.at(-1)?.time ?? "",
+        blocks: samples.length
+          ? (["equity", "benchmark"] as const).map((label) => ({
+              kind: "series",
+              label,
+              values: samples.map((point) => point[label]),
+            }))
+          : [],
+      };
+      return {
+        content: JSON.stringify(payload),
+        details: { ...payload, report } as unknown as JsonValue,
+      };
     },
   });
 
@@ -481,6 +576,9 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
   });
 
   return [
+    discoveryTool(db, cache),
+    ...dragonTools(db),
+    screener,
     marketOverview,
     searchInstruments,
     getInstrument,
@@ -494,6 +592,61 @@ export function createEpochTools(deps: { db: Db; cache: TtlCache }) {
 
 /** Chinese labels/descriptions for the tool manager (UI only, model still sees English). */
 const TOOL_ZH: Record<string, { labelZh: string; descriptionZh: string }> = {
+  review_market_regime: {
+    labelZh: "短线市场环境对照",
+    descriptionZh:
+      "对照相邻两个等长窗口的昨日强、弱、平三组。分别检查隔夜溢价、开盘后表现、红盘回吐和重挫占比。只读本地日线，非交易收益。",
+  },
+  replay_opening_pressure: {
+    labelZh: "开盘承接逐笔回放",
+    descriptionZh:
+      "复核撮合后两段主动差与价格响应。默认每段 5 分钟，主动差绝对值至少 10% 才计算有向响应。限 1–3 只，每只最多一次付费逐笔请求。",
+  },
+  backtest_relay: {
+    labelZh: "短线接力与反转回测",
+    descriptionZh:
+      "按昨日活跃度分强、弱、平三组，模拟次日开盘买入与隔日或更晚退出。比较留出期、交易受阻、回撤和滑点压力。仅本地日线，不验证真实竞价或资金身份。",
+  },
+  review_participation: {
+    labelZh: "接力与修复复盘",
+    descriptionZh:
+      "用已完成的五分钟线核对固定样本的隔夜溢价、开盘后表现、修复和新增受损。可指定名单或按昨日表现分组。",
+  },
+  compare_attention_cohort: {
+    labelZh: "注意力扩散与规模对照",
+    descriptionZh:
+      "剔除触发股，复核名称、谐音或有出处的地域与叙事组；比较同板同量级对照、规模两端与次日反馈。",
+  },
+  inspect_active_flow: {
+    labelZh: "主动成交与大单压力",
+    descriptionZh:
+      "按日拆解主动买卖差额、大单和特大单方向及占比，检查断档与分档合计；不把订单规模等同资金身份。",
+  },
+  review_limit_ladder: {
+    labelZh: "连板梯队与隔日反馈",
+    descriptionZh:
+      "复核最近三个已收盘交易日的涨停梯队、炸板、前日全组反馈、放量和两步穿越。可限定有出处的题材成分。",
+  },
+  compare_intraday_event: {
+    labelZh: "分时事件对照",
+    descriptionZh: "选取今日 2–5 只股票，对齐同一事件前后的分钟涨跌，检验同向、竞争或分离假设。",
+  },
+  scan_opening_auction: {
+    labelZh: "预案池与开盘竞价",
+    descriptionZh: "盘前生成对照组，指定最多 120 只分批核验；不指定时可扫描全市场。",
+  },
+  find_theme_leaders: {
+    labelZh: "题材联动与领涨",
+    descriptionZh: "比较指定成分的同步上涨、启动先后与活跃度份额变化。无指定成分时仅作行业初筛。",
+  },
+  discover_market: {
+    labelZh: "量价与行业研究",
+    descriptionZh: "按同一组日线比较量能、趋势、回撤与行业宽度，排除缺失或错位的样本。",
+  },
+  screen_market: {
+    labelZh: "市场筛选",
+    descriptionZh: "按行情日期、行业、涨跌幅与成交量筛选，列出覆盖范围与候选标的。",
+  },
   get_market_overview: {
     labelZh: "市场概览",
     descriptionZh: "指数、市场宽度与涨跌幅榜（单一市场，默认 A股；可传 us/hk/crypto）。",
@@ -515,7 +668,7 @@ const TOOL_ZH: Record<string, { labelZh: string; descriptionZh: string }> = {
     descriptionZh: "SMA20/50/200、RSI14 与 MACD，附简单趋势判断。",
   },
   run_backtest: {
-    labelZh: "回测",
+    labelZh: "单股均线回测",
     descriptionZh: "日线 SMA 交叉策略回测，返回净收益、回撤与最终权益。",
   },
   run_validation: {

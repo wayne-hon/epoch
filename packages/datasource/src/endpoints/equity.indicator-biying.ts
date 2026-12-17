@@ -88,22 +88,28 @@ export function parseBiyingIndicator(
 ): { rows: z.infer<typeof row>[] } {
   const items = expectArray(raw, `${BIYING_INDICATOR_IDS[indicator]} body`);
   const rows: z.infer<typeof row>[] = [];
+  const dates = new Set<string>();
   for (const item of items) {
     const record = asRecord(item);
     if (record === undefined) continue;
     const time = toTrimmedString(record.t);
     if (time === undefined) continue;
     const date = time.slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    if (
+      !z.iso.date().safeParse(date).success ||
+      dates.has(date) ||
+      !INDICATOR_ORDER[indicator].some((key) => Object.hasOwn(record, key))
+    )
+      throw new Error("Invalid indicator date or columns");
+    dates.add(date);
     const values: Record<string, number | null> = {};
     for (const key of INDICATOR_ORDER[indicator]) {
       const rawValue = record[key];
-      const text = toTrimmedString(rawValue);
-      const numeric = toFiniteNumber(rawValue);
-      values[key] = numeric ?? (text === "--" || text === undefined || text === "" ? null : null);
+      values[key] = toFiniteNumber(rawValue) ?? null;
     }
     rows.push({ date, values });
   }
+  if (items.length && !rows.length) throw new Error("No usable indicators");
   rows.sort((left, right) => left.date.localeCompare(right.date));
   return { rows };
 }
@@ -150,13 +156,15 @@ export function createBiyingIndicatorEndpoint(
       const level = String(values.level ?? "d");
       const fq = ADJUST[String(values.adjust)] ?? "f";
       return {
-        url: `${BIYING_BASE_URL}/hsstock/history/${indicator}/${code}/${level}/${fq}/${key}`,
+        url: `${BIYING_BASE_URL}/hsstock/history/${indicator}/${code}/${level}/${fq}/${key}?lt=${values.limit ?? 120}`,
         headers: { Accept: "application/json", "User-Agent": RESEARCH_USER_AGENT },
       };
     },
-    read: async (fetchResponse) => ({
+    read: async (fetchResponse, p) => ({
       rows: await fetchResponse.json(),
-      symbol: symbolFromUrl(fetchResponse),
+      symbol: toBiyingCode(String(p.symbol)),
+      level: p.level,
+      limit: p.limit,
     }),
     parse: (body) => {
       const record =
@@ -168,19 +176,12 @@ export function createBiyingIndicatorEndpoint(
       const parsed = parseBiyingIndicator(raw, indicator);
       return {
         indicator,
-        level: "d" as const,
+        level: record?.level ?? "d",
         ...(symbol === undefined ? {} : { symbol }),
-        rows: parsed.rows,
+        rows: parsed.rows.slice(-Number(record?.limit ?? 120)),
       };
     },
   });
-}
-
-function symbolFromUrl(fetchResponse: unknown): string | undefined {
-  const url = (fetchResponse as { url?: unknown }).url;
-  if (typeof url !== "string") return undefined;
-  const match = /\/(\d{6}\.(?:SH|SZ))\//.exec(new URL(url).pathname);
-  return match?.[1];
 }
 
 export const biyingIndicatorEndpoints: EndpointDefinition[] = (

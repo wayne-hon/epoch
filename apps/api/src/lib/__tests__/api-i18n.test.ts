@@ -210,6 +210,16 @@ async function spec(lang: "zh" | "en"): Promise<Spec> {
 }
 
 describe("/openapi.json", () => {
+  it("keeps the research services without retired trading endpoints", async () => {
+    const { paths } = await spec("en");
+    expect(
+      Object.keys(paths).filter((path) =>
+        /^\/api\/v1\/(daily|analytics|risk|paper)(?:\/|$)/.test(path),
+      ),
+    ).toEqual([]);
+    expect(paths["/api/v1/agent/sessions"]?.post).toBeDefined();
+    expect(paths["/api/v1/research/validate"]?.post).toBeDefined();
+  });
   it("localizes info, tags and operation summaries for zh", async () => {
     const zh = await spec("zh");
     const en = await spec("en");

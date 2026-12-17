@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { assertNoBiyingEnvelopeError } from "../biying";
 import { defineEndpoint, type EndpointDefinition } from "../definition";
-import { DatasourceError } from "../errors";
+
+export { assertNoBiyingEnvelopeError, biyingBusinessError } from "../biying";
+
 import type { FetchResponseLike } from "../transport";
 import { BY_API_KEY_ENV, defaultVendorEnv, type VendorEnv } from "../vendors";
 import {
@@ -58,8 +61,8 @@ import {
  */
 
 export const BIYING_BASE_URL = "https://api.biyingapi.com";
-/** Bulk "all stocks" endpoints live on a separate host (`all.…`); declared here for the registry/docs. */
-export const BIYING_ALL_BASE_URL = "https://all.biyingapi.com";
+/** Bulk "all stocks" endpoints live on a separate host (`vip.…`); declared here for the registry/docs. */
+export const BIYING_ALL_BASE_URL = "https://vip.biyingapi.com";
 /** Vendor path prefix of the historical-kline endpoint (the licence is appended per request). */
 export const BIYING_DAILY_PATH = "/hsstock/history";
 export const BIYING_DAILY_URL = `${BIYING_BASE_URL}${BIYING_DAILY_PATH}`;
@@ -80,11 +83,8 @@ export const BIYING_MAX_WINDOW_MS = Math.floor(10 * 365.25 * 24 * 60 * 60 * 1_00
 export const BIYING_DAILY_VOLUME_MULTIPLIER = 100;
 
 /**
- * Quote `v` is 万手 (10_000 lots = 1_000_000 股), **not** the 手 the vendor docx
- * table claims. Verified live on 2026-12-06 for 600519.SH: `v = 5.75` while
- * `cje = 8_658_151_399` 元 at ≈1506 元 ≈ 5.75 million 股 (and Fuyao's snapshot
- * for the same session reported 5_751_546 股). Re-verify if the vendor corrects
- * its documentation.
+ * Historical quote scale (万手). The public quote adapters check this against
+ * the documented lot scale using turnover before returning shares.
  */
 export const BIYING_QUOTE_VOLUME_MULTIPLIER = 1_000_000;
 
@@ -141,6 +141,21 @@ export function toBiyingCode(symbol: string): string {
   return `${value}.${exchange}`;
 }
 
+/** Naked equity routes cannot distinguish e.g. the Shanghai index from the Shenzhen stock. */
+export const biyingStockSymbol = z
+  .string()
+  .regex(
+    /^(?:6\d{5}(?:\.SH)?|(?:00|30)\d{4}(?:\.SZ)?|(?:[48]\d{5}|920\d{3})\.BJ)$/i,
+    "Expected an equity code with a consistent exchange, not an index",
+  );
+
+/** All equity history periods share the same exchange-specific path. */
+export function biyingHistoryPath(code: string) {
+  return code.endsWith(".BJ")
+    ? `${BIYING_BSE_DAILY_URL}/${code.slice(0, 6)}`
+    : `${BIYING_DAILY_URL}/${code}`;
+}
+
 /** Vendor `code.market` → platform symbol; `undefined` for anything else. */
 export function fromBiyingCode(value: string): string | undefined {
   const text = value.trim().toUpperCase();
@@ -158,7 +173,10 @@ export function biyingSymbolFromResponseUrl(fetchResponse: FetchResponseLike): s
   const url = (fetchResponse as { url?: unknown }).url;
   if (typeof url !== "string") return undefined;
   try {
-    for (const segment of new URL(url).pathname.split("/")) {
+    const path = new URL(url).pathname;
+    const bj = /^\/bj\/history\/(\d{6})\//.exec(path);
+    if (bj) return `${bj[1]}.BJ`;
+    for (const segment of path.split("/")) {
       const symbol = fromBiyingCode(segment);
       if (symbol !== undefined) return symbol;
     }
@@ -166,67 +184,6 @@ export function biyingSymbolFromResponseUrl(fetchResponse: FetchResponseLike): s
   } catch {
     return undefined;
   }
-}
-
-/**
- * Vendor error codes (observed + documented by the docx text) → human meanings.
- * Kept as data so the mapping below stays readable.
- */
-const BIYING_ERROR_MEANINGS: Readonly<Record<number, string>> = {
-  400: "请求参数不合法",
-  401: "未提供/无法识别的 licence",
-  403: "licence 无权限访问该接口",
-  404: "Licence证书不存在（licence 无效或路由不存在）",
-  429: "请求频率超限",
-  500: "服务端异常",
-  502: "上游异常",
-  503: "服务暂不可用",
-};
-
-/**
- * Map a Biying body-level `code` onto the closed `DatasourceError` set.
- *
- * - `400` → `invalid_params`: caller-fixable request problem, never retried;
- * - `401/403/404` → `upstream_blocked`: credential/licence refusal. The closed
- *   set has no `no_credentials` member and another source may serve the call;
- * - `429` → `rate_limited`;
- * - `5xx` → `network_error` (upstream-side, may recover; the host governor owns
- *   pacing, this layer never retries);
- * - anything else → `decode_error`.
- *
- * The vendor echoes the offending licence back in a 404 body; the message never
- * includes `licence` (or the raw body) so a secret cannot leak through a log.
- */
-export function biyingBusinessError(
-  code: number,
-  message: string | undefined,
-  endpointId: string,
-): DatasourceError {
-  const meaning = BIYING_ERROR_MEANINGS[code] ?? "未知错误";
-  const text =
-    `Endpoint "${endpointId}" was rejected by Biying with code ${code} (${meaning})` +
-    `${message === undefined ? "" : `: ${message}`}.`;
-  if (code === 400 || code === 422) return new DatasourceError("invalid_params", text);
-  if (code === 401 || code === 403 || code === 404) {
-    return new DatasourceError("upstream_blocked", `${text} No licence is echoed in this message.`);
-  }
-  if (code === 429) return new DatasourceError("rate_limited", text);
-  if (code >= 500 && code < 600) return new DatasourceError("network_error", text);
-  return new DatasourceError("decode_error", text);
-}
-
-/**
- * Throw a classified error when a 200-OK body is actually the vendor's error
- * object (`{ code, message, reason? }`). Successful payloads are arrays, so an
- * object is either this error shape or a decode failure the caller must see.
- */
-export function assertNoBiyingEnvelopeError(
-  record: Record<string, unknown>,
-  endpointId: string,
-): void {
-  const code = toFiniteNumber(record.code);
-  if (code === undefined || !Number.isInteger(code) || code === 0 || code === 200) return;
-  throw biyingBusinessError(code, toTrimmedString(record.message), endpointId);
 }
 
 /** Options accepted by the Biying endpoint factories (tests inject `apiKey`). */
@@ -562,7 +519,7 @@ export function createBiyingDailyEndpoint(
       "lt=窗口内最新 N 条（实测 lt=2 返回窗口最后 2 个交易日，升序），上限 500 与其它日线源对齐。" +
       "响应是裸 JSON 数组（非信封）[{a,c,h,l,o,pc,sf,t,v}]：v 单位手，×100 归一化为股；a 映射 amount（元）；t 已是 YYYY-MM-DD。" +
       "坏行（日期不可用/价格非正/high<low/成交量负）丢弃，同日去重后者胜出，全坏才 decode_error；空数组=合法空窗口。" +
-      "licence 无效实测 HTTP 404 + {code:404,message:'Licence证书不存在'}（由 executeEndpoint 归为 http_error，httpStatus=404，404 已是可降级）；若厂商改为 200+{code} 则 parse 按 401/403/404→upstream_blocked、400→invalid_params、429→rate_limited、5xx→network_error 映射。" +
+      "HTTP 与业务信封统一分类：证书或权限拒绝为 upstream_blocked，无数据 404 为 http_error；不输出原始错误。" +
       "链路优先级（2026-12-09 起）：必盈是唯一付费源，产品默认排在最前（preferred bucket = [biying, fuyao]），tier 仍是 probation 只表示证据等级；VENDOR_PRIORITY 可改写顺序。host 侧串行 500ms、日预算 5000。",
     buildRequest: (values) => {
       const key = requireBiyingKey(resolveKey, BIYING_DAILY_ENDPOINT_ID);
@@ -576,10 +533,8 @@ export function createBiyingDailyEndpoint(
       // `lt` trims to the newest N *inside the window*. When the caller pinned a
       // window it wants the whole window, so `lt` is only sent for the tail mode.
       if (values.from === undefined) query.set("lt", String(values.limit));
-      const base = code.endsWith(".BJ") ? BIYING_BSE_DAILY_URL : BIYING_DAILY_URL;
-      const suffix = code.endsWith(".BJ") ? `/${code.replace(".BJ", "")}` : `/${code}`;
       return {
-        url: `${base}${suffix}/d/${fq}/${key}?${query.toString()}`,
+        url: `${biyingHistoryPath(code)}/d/${fq}/${key}?${query.toString()}`,
         headers: {
           Accept: "application/json",
           "User-Agent": RESEARCH_USER_AGENT,

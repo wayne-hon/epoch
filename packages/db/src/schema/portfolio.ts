@@ -17,8 +17,7 @@ import {
  * A snapshot is a statement of *what the portfolio looked like at one close*:
  * net asset value, the cash sleeve and the positions it held (symbol, target
  * weight and, when known, shares and market value). It is deliberately an
- * observation rather than a formula: the numbers are what an operator (or,
- * later, the paper book) actually recorded on the day, so a research decision
+ * observation rather than a formula: the numbers are what an operator actually recorded on the day, so a research decision
  * can never silently change when history is re-derived.
  *
  * `(asOf, name)` is unique: one snapshot per book per trading day. Re-posting a
@@ -53,7 +52,7 @@ export const portfolioSnapshots = sqliteTable(
     /** Trading day the snapshot describes, `YYYY-MM-DD` (UTC). */
     asOf: text("as_of").notNull(),
     /**
-     * Book name, e.g. "main" or "600519 paper book". Part of the natural key:
+     * Book name, e.g. "main" or "research basket". Part of the natural key:
      * several books can record the same day independently.
      */
     name: text("name").notNull(),

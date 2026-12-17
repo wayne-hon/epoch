@@ -8,7 +8,6 @@
 
 export { ApiErrorSchema } from "@epoch/core";
 export * from "./account";
-export * from "./analytics";
 export * from "./audit";
 export * from "./automations";
 export * from "./datasource";
@@ -17,11 +16,9 @@ export * from "./instruments";
 export * from "./jobs";
 export * from "./market";
 export * from "./packs";
-export * from "./paper";
 export * from "./portfolio";
 export * from "./quotes";
 export * from "./registry";
 export * from "./research";
-export * from "./risk";
 export * from "./screener";
 export * from "./strategy";

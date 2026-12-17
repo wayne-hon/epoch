@@ -27,7 +27,7 @@ import type { Candle } from "@epoch/core";
 /** Bars used by the estimate (≤250, i.e. one year of sessions). */
 export const CHIP_WINDOW_BARS = 250;
 /** Price histogram resolution. */
-export const CHIP_BINS = 60;
+export const CHIP_BINS = 240;
 /** Fewer sessions than this cannot form a meaningful distribution. */
 export const CHIP_MIN_BARS = 20;
 /**
@@ -330,7 +330,7 @@ export function estimateChipsAsOf(input: {
   const target = input.date ?? null;
   const upto =
     target === null ? ordered : ordered.filter((candle) => candle.time.slice(0, 10) <= target);
-  const last = upto[upto.length - 1] ?? ordered[0];
+  const last = upto.at(-1);
   if (last === undefined) return null;
 
   const distribution = estimateChips({

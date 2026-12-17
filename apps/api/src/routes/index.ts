@@ -1,22 +1,19 @@
 import { registerAgentRoutes } from "./agent";
-import { registerAnalyticsRoutes } from "./analytics";
 import { registerAuditRoutes } from "./audit";
 import { registerBacktestRoutes } from "./backtests";
-import { registerDailyRoutes } from "./daily";
 import { registerDatasourceRoutes } from "./datasource";
 import { registerDatasourceConsoleRoutes } from "./datasource-console";
 import { registerHealthRoutes } from "./health";
 import { registerInstrumentRoutes } from "./instruments";
 import { registerJobsRoutes } from "./jobs";
+import { registerKnowledgeRoutes } from "./knowledge";
 import { registerMarketRoutes } from "./market";
 import { registerMcpRoutes } from "./mcp";
 import { registerPackRoutes } from "./packs";
-import { registerPaperRoutes } from "./paper";
 import { registerPortfolioRoutes } from "./portfolio";
 import { registerQuoteRoutes } from "./quotes";
 import { registerRegistryRoutes } from "./registry";
 import { registerResearchRoutes } from "./research";
-import { registerRiskRoutes } from "./risk";
 import { registerScreenerRoutes } from "./screener";
 import { registerStrategyRoutes } from "./strategy";
 import { registerSystemConfigRoutes } from "./system-config";
@@ -35,9 +32,7 @@ import { registerWatchlistRoutes } from "./watchlists";
  */
 export function registerApiRoutes<S extends Schema, B extends string>(app: ApiApp<S, B>) {
   const withHealth = registerHealthRoutes(app);
-  const withDaily = registerDailyRoutes(withHealth);
-  const withPaper = registerPaperRoutes(withDaily);
-  const withPortfolio = registerPortfolioRoutes(withPaper);
+  const withPortfolio = registerPortfolioRoutes(withHealth);
   const withInstruments = registerInstrumentRoutes(withPortfolio);
   // `/api/v1/quotes` is a sibling of the instrument routes (same "instruments"
   // tag) but a literal path, so it is registered before any parametric path can
@@ -57,16 +52,14 @@ export function registerApiRoutes<S extends Schema, B extends string>(app: ApiAp
   const withRegistry = registerRegistryRoutes(withResearch);
   const withStrategy = registerStrategyRoutes(withRegistry);
   const withAudit = registerAuditRoutes(withStrategy);
-  const withRisk = registerRiskRoutes(withAudit);
-  const withWatchlists = registerWatchlistRoutes(withRisk);
+  const withWatchlists = registerWatchlistRoutes(withAudit);
   const withPacks = registerPackRoutes(withWatchlists);
   const withDatasource = registerDatasourceRoutes(withPacks);
   // Scheduled data jobs: control plane only (read ledger + manual trigger).
   const withConsole = registerDatasourceConsoleRoutes(withDatasource);
   const withSystemConfig = registerSystemConfigRoutes(withConsole);
   const withJobs = registerJobsRoutes(withSystemConfig);
-  const withAnalytics = registerAnalyticsRoutes(withJobs);
-  const withAgent = registerAgentRoutes(withAnalytics);
+  const withAgent = registerAgentRoutes(registerKnowledgeRoutes(withJobs));
   // The MCP endpoint is a JSON-RPC transport, not a REST resource: it is
   // registered last so its literal path can never shadow a domain route, and
   // its internal dispatcher sees the fully composed app at request time.

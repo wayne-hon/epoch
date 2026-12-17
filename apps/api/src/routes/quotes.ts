@@ -1,8 +1,4 @@
-import {
-  createDatasourceClient,
-  DatasourceError,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import { DatasourceError } from "@epoch/datasource";
 import { createRoute } from "@hono/zod-openapi";
 import { z } from "zod";
 import {
@@ -16,6 +12,7 @@ import {
   QuotesBlockSchema,
   QuotesQuerySchema,
 } from "../contracts";
+import { marketData } from "../datasource/client";
 import { errorContent, jsonContent } from "./shared";
 import type { ApiApp, Schema } from "./types";
 
@@ -60,19 +57,8 @@ export interface QuotesDatasourceClient {
 
 let defaultClient: QuotesDatasourceClient | null = null;
 
-/**
- * Process-wide interface-layer client.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the datasource routes that register the same
- * catalog at import time.
- */
 export function resolveQuotesDatasourceClient(): QuotesDatasourceClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return defaultClient ?? marketData;
 }
 
 /** Test seam. `null` restores the lazy process-wide client. */

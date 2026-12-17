@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { type TranslationKey, useI18n } from "@/lib/i18n";
 
 const links: Array<{ href: string; key: TranslationKey }> = [
-  { href: "/markets", key: "nav.markets" },
+  { href: "/", key: "nav.group.market" },
+  { href: "/watchlist", key: "nav.watchlist" },
   { href: "/agent", key: "nav.agent" },
-  { href: "/research", key: "nav.research" },
   { href: "/about", key: "nav.about" },
 ];
 
@@ -18,13 +18,7 @@ export function SiteFooter() {
   /* The market desk and the watchlist terminal are one-screen layouts: their
      root is exactly `100dvh - header`, so any footer would push the document
      into a scrollbar. Every other page keeps the footer. */
-  if (
-    pathname === "/" ||
-    pathname === "/markets" ||
-    pathname === "/watchlist" ||
-    pathname === "/agent"
-  )
-    return null;
+  if (pathname === "/" || pathname === "/watchlist" || pathname === "/agent") return null;
 
   return (
     <footer className="mt-12 border-t border-border/70">

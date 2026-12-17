@@ -142,10 +142,7 @@ export type CreateBiyingUniverseEndpointOptions = BiyingCredentialOptions;
 /**
  * Build the Biying universe endpoint.
  *
- * `tier: "probation"` like the other Biying sources: the payload shape has one
- * measured probe so far. It declares no `fallbacks` and is registered after
- * `cn.equity.universe_sina`, so the default `equity.universe.cn` chain is
- * unchanged; `VENDOR_PRIORITY=biying` moves it to the front explicitly.
+ * A configured BY source serves the complete SH/SZ list, not paged quotes.
  */
 export function createBiyingUniverseEndpoint(
   options: CreateBiyingUniverseEndpointOptions = {},

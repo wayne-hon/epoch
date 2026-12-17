@@ -4,6 +4,8 @@ packages:
 
 allowBuilds:
   esbuild: true
+  # The SQLite runtime uses node:sqlite, not the optional native driver.
+  better-sqlite3: false
 
 # Single source of truth for dependency versions across the monorepo.
 # Reference with `"pkg": "catalog:"` in any workspace package.json.

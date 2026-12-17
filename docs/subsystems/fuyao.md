@@ -1,6 +1,6 @@
 # 同花顺 Fuyao 数据源
 
-> 状态：现行 | 最后核对：2026-12-06 | 相关代码：`packages/datasource/src/endpoints/equity.daily-fuyao.ts`、`packages/datasource/src/endpoints/equity.quote-fuyao.ts`、`packages/datasource/src/{vendors,host-policy}.ts`
+> 依据：[`equity.daily-fuyao.ts`](../../packages/datasource/src/endpoints/equity.daily-fuyao.ts) · [`equity.quote-fuyao.ts`](../../packages/datasource/src/endpoints/equity.quote-fuyao.ts)
 
 ## 结论 / 契约
 
@@ -111,20 +111,6 @@ pnpm db:ingest --symbol 600519.SH --from 2026-11-01 --to 2026-11-05 --dry-run
 ```
 
 同一窗口实测：4 根全部来自 Fuyao；由于复权基准差异，`updated=4`（值有微小差异），这与上节「不是逐位一致」的说明一致。
-
-## 真实联调与证据
-
-2026-12-06（每接口 ≤2 次请求、间隔 ≥400ms）通过 `DatasourceClient` 走 capability：
-
-- `equity.daily.cn`，`600519.SH`，`2026-01-05..2026-01-10`：`usedId=cn.equity.daily_fuyao`、`vendor=fuyao`、`degraded=false`、HTTP 200、156ms，返回 **5 根**日线（01-05…01-09，首根 open 1356.97577 / close 1397.97577，末根 close 1391.07577），与直连上游返回逐值一致；
-- `quote.snapshot.cn`，`600519.SH`：`usedId=cn.equity.quote_fuyao`、`vendor=fuyao`、`degraded=false`、HTTP 200、96ms，price 1513.00 / prevClose 1485.00 / change +28.00 / changePercent 0.01885522 / volume 5751546 股 / amount 8658151400 元，与直连上游一致（快照时间 `data.timestamp`=2026-12-06T02:42:00Z）；
-- host governor 计数：`fuyao.aicubes.cn` 2 次请求、400ms 间隔、0 次拒绝、熔断 closed；
-- `pnpm db:ingest` 用上面的 endpoint 覆盖后 `usedId=cn.equity.daily_fuyao`、`adjustment=qfq`，4 根全部来自 Fuyao；
-- 离线回归：`pnpm --filter @epoch/datasource test` 在 `src/__tests__/fuyao.test.ts` 覆盖请求构造、时间戳换算、坏行/空窗口、业务错误映射、缺密钥不联网、厂商与 capability 顺序。
-
-## 未来可接能力
-
-厂商侧已公开、当前未接入（按价值排序）：财务三表与指标（`/api/a-share/financials/*`）、复权因子（`corporate-actions/adjustment-factors`）、集合竞价（`/api/a-share/auction/*`）、龙虎榜与营业部（`special-data/dragon-tiger-*`）、批量历史 K 线（`prices/historical-batch`，可一次 10 个标的、支持 `1w/1mo`）、指数行情、ETF/基金净值。接入方式不变：新增 endpoint + vendor/capability 标注 + 离线 fixture + 探针，不改业务调用点。
 
 ## 相关文档
 

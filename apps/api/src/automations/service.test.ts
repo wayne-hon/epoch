@@ -1,7 +1,7 @@
 import { createDatabase, type DatabaseHandle, schema } from "@epoch/db";
 import { eq } from "drizzle-orm";
 import pino from "pino";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AgentService } from "../agent/service";
 import { createApp } from "../app";
 import { TtlCache } from "../lib/cache";
@@ -31,7 +31,20 @@ let cache: TtlCache;
 const calls: Array<{ sessionId: string; text: string }> = [];
 
 const fakeAgent = {
-  createSession: async () => ({ id: SESSION_ID }),
+  createSession: async ({
+    userId,
+    presetId,
+  }: {
+    userId: string | null;
+    presetId: string | null;
+  }) => {
+    await handle.db
+      .insert(schema.agentSessions)
+      .values({ id: SESSION_ID, userId, presetId, model: "mock", provider: "mock" })
+      .onConflictDoNothing();
+    return { id: SESSION_ID };
+  },
+  getSession: async () => ({ running: false }),
   prompt: async (sessionId: string, text: string) => {
     calls.push({ sessionId, text });
     return { accepted: true, mode: "prompt" };
@@ -160,6 +173,11 @@ describe("agent automation routes", () => {
 });
 
 describe("automation scheduler", () => {
+  // A previous test may leave a schedule due under the next test’s injected clock.
+  beforeEach(async () => {
+    await handle.db.delete(schema.agentAutomations);
+    calls.length = 0;
+  });
   it("fires a due daily schedule once and advances nextRunAt", async () => {
     const now = new Date(2026, 11, 12, 9, 0, 0);
     const created = await app.request(
@@ -232,5 +250,54 @@ describe("automation scheduler", () => {
       (await list.json()) as { automations: Array<{ id: string; lastStatus: string }> }
     ).automations.find((candidate) => candidate.id === id);
     expect(row?.lastStatus).toBe("running");
+  });
+});
+
+it("binds only an owned same-mode session, reuses it and pauses on archive or deletion", async () => {
+  const { createAutomation, runAutomationNow, updateAutomation } = await import("./service");
+  const { db } = handle;
+  await db
+    .insert(schema.users)
+    .values(["a", "b"].map((id) => ({ id, name: id, email: `${id}@example.invalid` })));
+  const sessionId = crypto.randomUUID();
+  await db
+    .insert(schema.agentSessions)
+    .values({ id: sessionId, userId: "a", presetId: "dragon", model: "test", provider: "mock" });
+  const body = {
+    name: "reuse",
+    kind: "schedule" as const,
+    prompt: "review",
+    schedule: { time: "09:00", daysOfWeek: [1] },
+    presetId: "dragon",
+    sessionId,
+  };
+  await expect(createAutomation(db, "b", body, fakeAgent)).rejects.toMatchObject({ status: 404 });
+  await expect(
+    createAutomation(db, "a", { ...body, presetId: "minimal" }, fakeAgent),
+  ).rejects.toMatchObject({ status: 400 });
+  const row = await createAutomation(db, "a", body, fakeAgent);
+  expect(row.sessionId).toBe(sessionId);
+  for (let i = 0; i < 2; i++)
+    expect((await runAutomationNow({ db, agent: fakeAgent }, "a", row.id)).sessionId).toBe(
+      sessionId,
+    );
+  await expect(runAutomationNow({ db, agent: fakeAgent }, null, row.id)).rejects.toMatchObject({
+    status: 404,
+  });
+  await db
+    .update(schema.agentSessions)
+    .set({ archived: true })
+    .where(eq(schema.agentSessions.id, sessionId));
+  await expect(
+    updateAutomation(db, "a", row.id, { enabled: true }, fakeAgent),
+  ).rejects.toMatchObject({ status: 400 });
+  await db.delete(schema.agentSessions).where(eq(schema.agentSessions.id, sessionId));
+  expect(
+    (
+      await db.select().from(schema.agentAutomations).where(eq(schema.agentAutomations.id, row.id))
+    )[0],
+  ).toMatchObject({ enabled: false, sessionId: null, lastSessionId: null });
+  await expect(runAutomationNow({ db, agent: fakeAgent }, "a", row.id)).rejects.toMatchObject({
+    status: 400,
   });
 });

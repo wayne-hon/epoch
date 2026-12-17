@@ -6,8 +6,7 @@ import { z } from "zod";
  *
  * A snapshot is the book the `portfolioManager` role reasons about: one close's
  * NAV, cash sleeve and positions (symbol + target weight, plus shares/market
- * value when the writer knows them). It is written by an operator (or, later, by
- * the paper book) and read by the team wiring, so the same JSON shape serves both
+ * value when the writer knows them). It is written by an operator and read by the team wiring, so the same JSON shape serves both
  * the HTTP surface and the role input.
  *
  * Caliber: `weight` is a fraction of NAV (0.05 = 5%). Weights sum to about 1 for a

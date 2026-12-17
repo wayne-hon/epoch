@@ -415,13 +415,13 @@ describe("Biying daily parsing", () => {
     }).catch((error: unknown) => error);
     expect((blocked as { code?: string }).code).toBe("upstream_blocked");
 
-    // A bad licence really answers HTTP 404: that stays the generic http_error
-    // (the body already echoes the licence, so the executor never parses it).
     const missingLicence = await executeEndpoint(dailyEndpoint(), DAILY_PARAMS, {
       fetchImpl: async () =>
         jsonResponse({ code: 404, message: "Licence证书不存在", licence: KEY }, { status: 404 }),
     }).catch((error: unknown) => error);
-    expect((missingLicence as { code?: string; httpStatus?: number }).code).toBe("http_error");
+    expect((missingLicence as { code?: string; httpStatus?: number }).code).toBe(
+      "upstream_blocked",
+    );
     expect((missingLicence as { httpStatus?: number }).httpStatus).toBe(404);
   });
 
@@ -455,7 +455,7 @@ describe("Biying quote endpoint", () => {
 
   it("puts the licence in the path and sends no credential header", () => {
     const request = quoteEndpoint().buildRequest({ symbol: "600519" });
-    expect(request.url.startsWith(`${BIYING_QUOTE_URL}/600519.SH/`)).toBe(true);
+    expect(request.url.startsWith(`${BIYING_QUOTE_URL}/600519/`)).toBe(true);
     expect(request.url.endsWith(`/${KEY}`)).toBe(true);
     expect(JSON.stringify(request.headers)).not.toContain(KEY);
   });
@@ -543,9 +543,9 @@ describe("Biying quote endpoint", () => {
     expect(calls).toEqual([]);
   });
 
-  it("omits the symbol rather than inventing one when the transport cannot expose the URL", async () => {
+  it("keeps the validated symbol without reading the credential-bearing URL", async () => {
     const execution = await executeQuote(QUOTE);
-    expect((execution.data as { symbol?: string }).symbol).toBeUndefined();
+    expect(execution.data).toMatchObject({ symbol: "600519.SH" });
   });
 });
 
@@ -633,7 +633,7 @@ describe("Biying vendor and capability wiring", () => {
     });
     expect(getVendor("biying", {})?.status).toBe("disabled");
     expect(vendorMissingEnv(configured as Vendor, {})).toEqual([BY_API_KEY_ENV]);
-    expect(BIYING_ALL_BASE_URL).toBe("https://all.biyingapi.com");
+    expect(BIYING_ALL_BASE_URL).toBe("https://vip.biyingapi.com");
   });
 
   it("registers all three endpoints as probation, capability-backed catalog members", () => {

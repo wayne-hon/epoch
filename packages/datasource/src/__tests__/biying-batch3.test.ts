@@ -319,6 +319,7 @@ describe("cn.equity.pools_biying parsing", () => {
       price: 11.8,
       amount: 208_107_290,
       boardCount: 2,
+      consecutiveBoards: 2,
       firstSealTime: "09:25:00",
       lastSealTime: "09:25:00",
       sealAmount: 251_135_860,
@@ -329,6 +330,12 @@ describe("cn.equity.pools_biying parsing", () => {
     // The industry cell (`hy`) has no home in the shared row and is not surfaced.
     expect(first).not.toHaveProperty("reason");
     expect(first).not.toHaveProperty("hy");
+  });
+
+  it("never promotes a days/boards statistic into a consecutive streak", () => {
+    const [item] = parseBiyingPools([{ ...LIMIT_UP_ROWS[0], lbc: undefined, tj: "5/3" }]).rows;
+    expect(item?.boardCount).toBe(3);
+    expect(item?.consecutiveBoards).toBeUndefined();
   });
 
   it("reads the broken pool's change percent from zdf, not the amplitude in zf", () => {

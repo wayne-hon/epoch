@@ -1,69 +1,26 @@
-# 发布检查清单（v0.1.0）
+# 发布与回滚检查
 
-面向第一版发布的工程检查表：环境、安全、数据、门禁与已知边界。
+> 依据：[`ci.yml`](../.github/workflows/ci.yml) · [`env.ts`](../apps/api/src/env.ts) · [迁移入口](../packages/db/src/scripts/migrate.ts) · [测试服务选择](../apps/web/playwright.config.ts)
 
-## 1. 发布门禁
+## 交给下一位开发者
 
-```text
-pnpm verify     # biome + lint(docs) + 全包 typecheck + 全包单测
-pnpm e2e        # Playwright（需 web :3000 + api :4000 已启动）
-```
+- 交付前写清仓库、分支、提交号与已验证的版本。用 `git status --short` 确认必需的新增文件、迁移和配置已纳入交付；只发提交号不会带上本机未提交的改动。源码包另附校验值，不含 `.env`、`.epoch/`、`.data/`、测试账号、依赖和构建产物。
+- 让接手人在新目录按[上手指南](../README.md#新同事上手)完成演示回测、刷新恢复和[定向回归](conventions.md#接手-agent-开发)。无需复制真实行情库。需要复现数据问题时另给最小脱敏样本、市场日期、采集时刻和预期结果。
+- 在交接单中列明启用的调度实例、时区、任务负责人、必要权限及未验证的外部依赖。不要把服务器路径或个人账号当作通用配置。真实竞价时效、外部通知及付费模型需单独验收。
 
-通过的基线（2026-12）：
+## 发布前
 
-| 检查         | 基线                                                                                                |
-| ------------ | --------------------------------------------------------------------------------------------------- |
-| biome / lint | 879 文件 0 / 0；docs 55 篇 0 warning                                                                |
-| 单测         | 2,162（api 637 / web 413 / datasource 568 / db 201 / core 190 / quant 97 / local-db 44 / agent 12） |
-| e2e          | 44/44                                                                                               |
+- 在干净检出上执行 `pnpm install --frozen-lockfile`、`pnpm verify`、`pnpm build` 和 `pnpm e2e`。浏览器测试用隔离数据；报告保留在 CI，不在本文维护测试数量。
+- 以 [环境校验](../apps/api/src/env.ts) 为准设置生产身份密钥、`WEB_ORIGIN`、API 地址、数据库路径与模型配置。检查 `NODE_ENV=production`，确认不会意外启用 `AUTO_SEED` 或自动迁移。密钥管理见 [运行配置](operations/secrets.md)。
+- 核对实际使用的是哪一个 SQLite 文件，创建一致、可恢复的备份，在副本演练迁移。父表重建要核对级联影响，至少比较行情、用户、自选、会话和工作区文件。不要在运行中的库上只复制主文件而忽略 WAL。
 
-## 2. 环境变量（生产必须显式设置）
+## 部署与验收
 
-| 变量                                               | 要求                                                     |
-| -------------------------------------------------- | -------------------------------------------------------- |
-| `NODE_ENV=production`                              | 关闭自动迁移与自动 seed                                  |
-| `BETTER_AUTH_SECRET`                               | **必填**，≥16 字符；缺失时 API 拒绝启动（`env.ts`）      |
-| `DATABASE_URL`                                     | 默认解析到 `<repo>/.data/epoch.sqlite`；生产建议绝对路径 |
-| `BIYING_API_KEY` / `FUYAO_API_KEY`                 | 行情与公告源；缺失时相关能力降级并标注                   |
-| `AGENT_PROVIDER` / `AGENT_API_KEY` / `AGENT_MODEL` | 真实模型；缺省为确定性 mock                              |
-| `WEB_ORIGIN`                                       | CORS / Better Auth 信任来源，逗号分隔                    |
+1. 记录构建 ID、备份和迁移位置。先控制写入及定时任务，再按 [数据库约定](design/database.md) 对目标库执行 `pnpm db:migrate`。注意迁移脚本在 `RUN_MIGRATIONS=false` 时跳过迁移，仍可能打印完成信息；在迁移进程单独明确启用并核对目标库已应用的迁移，不要据此打开生产服务的自动迁移。
+2. 启动 API 和 Web，检查 `/health`、登录、首页切换市场、个股行情与数据日期。确认演示数据没有被标成实时行情。
+3. 用测试账号跑 Agent 工具、重连会话、保存文件和创建分支。确认归档可恢复、删除测试分支不影响原会话。涉及访问范围变化时增加跨账号拒绝测试。
+4. 核对采集、快照和自动化任务只有预期的调度实例在执行。确认 [快照](operations/daily-snapshot-ops.md) 与 [探针](operations/probe-operations.md) 的输出时间和落盘路径。
 
-密钥写入方式：网页「系统配置」（需登录）或直接编辑 `.epoch/secret.json`；
-`.epoch/`、`.data/` 已在 `.gitignore` 中。
+## 回滚判据
 
-## 3. 安全边界
-
-- **运营端点需登录**：系统配置、数据源调用规则、任务触发在启用认证后要求会话
-  （`requireOperator`）；未启用认证的本地/测试环境放行。
-- 系统配置的 secret 只回显 `hint`（末四位），不返回明文；
-- 模型目录探测默认拒绝内网地址（SSRF），Key 不落库、不缓存、不写日志；
-- CORS 只允许 `WEB_ORIGIN` 中的来源，浏览器预检放行 `credentials`；
-- 发布前确认 `NODE_ENV=production` 下没有 `RUN_MIGRATIONS/AUTO_SEED` 的意外开启。
-
-## 4. 数据与迁移
-
-- 首次启动：`pnpm db:migrate`（或非生产自动迁移）；
-- 演示数据：`db:seed`（49 标的 synthetic）；
-- 全市场 A 股历史：`DATASOURCE_DAILY_BUDGET=20000 pnpm db:backfill:all`
-  （可续跑，进度在 `.data/ingest-runs/backfill-all.json`）；
-- 基金/期货目录：`pnpm --filter @epoch/db ingest:multi-asset`；
-- 读模型：`pnpm db:read-model:rebuild`；
-- **迁移注意**：重建父表前先备份 `.data/epoch.sqlite`；SQLite 级联曾导致
-  `candles`/`watchlist_items` 被清空，恢复方式见 `docs/subsystems/multi-asset.md`。
-
-## 5. 已知边界（v1 不承诺）
-
-- 外部 MCP 连接未接入：Agent 的 MCP 目录是内置工具组，SKILL 是提示词模块；
-- 工具参数为「默认值」（模型参数优先），没有锁定/审批流；
-- 温度覆盖未按会话生效；模型覆盖按模式在会话创建时生效；
-- A股基金/期货已入库并在市场页目录浏览，但无行情/净值 K 线；
-- 加密/外汇数据只有演示集，覆盖矩阵 `gaps` 仅剩外汇；
-- 生产部署形态（Tauri/桌面、反向代理、Postgres）尚未在仓库内固化。
-
-## 6. 发布步骤
-
-1. `pnpm verify`、`pnpm e2e` 全绿；
-2. 备份生产数据库，执行 `db:migrate`；
-3. 设置第 2 节环境变量，启动 API 与 Web；
-4. 冒烟：登录 → 首页地图 → 个股 K 线 → 回测 → Agent 对话 → 管理页保存模式；
-5. 打 tag `v0.1.0`，记录构建号（`BUILD_ID`/`APP_VERSION`）。
+出现迁移后数据缺失、身份隔离异常或关键写入失败时，停止放量和写入，保留故障现场。先确认旧应用能否读取新 schema；不兼容时恢复已经验证的备份与匹配版本，明确备份后新增数据的处理方式。复跑同一套验收，再恢复调度。不要通过重置生产库或手改已提交的迁移解决问题。

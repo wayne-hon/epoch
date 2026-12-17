@@ -133,6 +133,8 @@ const row = z.object({
   turnoverRate: z.number().nonnegative().optional(),
   /** Consecutive limit boards (`lbc`) or the board count from `tj` (`x天/y板`). */
   boardCount: z.number().int().nonnegative().optional(),
+  /** Strict streak: `tj=5/3` describes three boards, not three consecutive days. */
+  consecutiveBoards: z.number().int().positive().optional(),
   /** First seal time (`fbt`), exchange local, `HH:MM:SS`. */
   firstSealTime: z
     .string()
@@ -286,6 +288,7 @@ export function parseBiyingPoolRow(raw: unknown): BiyingPoolRow | undefined {
   const amount = toFiniteNumber(cell.cje);
   const turnoverRate = toRatio(cell.hs);
   const boardCount = biyingBoardCount(cell);
+  const streak = toFiniteNumber(cell.lbc);
   const firstSealTime = normaliseBiyingSealTime(cell.fbt);
   const lastSealTime = normaliseBiyingSealTime(cell.lbt);
   const sealAmount = toFiniteNumber(cell.zj);
@@ -304,6 +307,9 @@ export function parseBiyingPoolRow(raw: unknown): BiyingPoolRow | undefined {
     ...(amount === undefined || amount < 0 ? {} : { amount }),
     ...(turnoverRate === undefined || turnoverRate < 0 ? {} : { turnoverRate }),
     ...(boardCount === undefined ? {} : { boardCount }),
+    ...(streak !== undefined && Number.isInteger(streak) && streak > 0
+      ? { consecutiveBoards: streak }
+      : {}),
     ...(firstSealTime === undefined ? {} : { firstSealTime }),
     ...(lastSealTime === undefined ? {} : { lastSealTime }),
     ...(sealAmount === undefined || sealAmount < 0 ? {} : { sealAmount }),

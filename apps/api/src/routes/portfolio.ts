@@ -86,8 +86,7 @@ function todayUtc(): string {
 }
 
 export function registerPortfolioRoutes<S extends Schema, B extends string>(app: ApiApp<S, B>) {
-  // Mutations create attributable evidence; reads stay public. Same policy as the
-  // paper book: a null `auth` (tests/local demo) means "no provider, no gate".
+  // Mutations create attributable evidence; reads stay public. A null `auth` (tests/local demo) means "no provider, no gate".
   app.use("/api/v1/portfolio/*", async (c, next) => {
     if (c.req.method !== "GET" && !c.get("user") && c.get("auth") !== null) {
       throw unauthorized("Sign in to modify portfolio evidence");

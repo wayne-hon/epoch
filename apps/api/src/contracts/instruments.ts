@@ -24,9 +24,9 @@ import { z } from "zod";
  * | block           | source                                                        |
  * | --------------- | ------------------------------------------------------------- |
  * | `instrument`    | `@epoch/db` `instruments` row                                 |
- * | `quote`         | interface layer `cn.quote.sina` (2s TTL, rate-limited client) |
+ * | `quote`         | interface layer `quote.snapshot.cn` (BJ: `quote.snapshot.bse.cn`) |
  * | `history`       | `@epoch/db` daily `candles`, latest 250 bars (60s TTL cache)  |
- * | `stats`         | interface layer `cn.equity.quote_biying` (P/E, P/B, turnover, |
+ * | `stats`         | same snapshot as quote (P/E, P/B, turnover, |
  * |                 | amplitude, caps) with `sharesOutstanding × price` as fallback  |
  * | `announcements` | interface layer `cn.equity.announcements` (60s TTL, ≤5 rows)  |
  */
@@ -56,7 +56,7 @@ export const InstrumentProfileIdentitySchema = z.object({
 export type InstrumentProfileIdentity = z.infer<typeof InstrumentProfileIdentitySchema>;
 
 /**
- * Live quote snapshot from `cn.quote.sina`.
+ * Live quote snapshot from the configured quote capability.
  *
  * Deliberately close to the vendor's own field names (`prevClose`, `price`) so
  * a reader can trace each number back to the interface-layer payload.
@@ -65,7 +65,9 @@ export type InstrumentProfileIdentity = z.infer<typeof InstrumentProfileIdentity
  * local time) normalised to ISO-8601 UTC; when the feed omits the clock the
  * snapshot time of the read is used instead (documented in the review doc).
  */
+const feedProvenance = { usedId: z.string().optional(), degraded: z.boolean().optional() };
 export const InstrumentProfileQuoteBlockSchema = z.object({
+  ...feedProvenance,
   status: ProfileBlockStatusSchema,
   data: z
     .object({
@@ -324,7 +326,7 @@ export const MINUTE_BAR_INTERVALS = ["5m", "15m", "30m", "60m"] as const;
 export const MinuteBarIntervalSchema = z.enum(MINUTE_BAR_INTERVALS);
 export type MinuteBarInterval = z.infer<typeof MinuteBarIntervalSchema>;
 
-/** One minute bar (`cn.equity.minute_bars`). */
+/** One minute bar (`equity.minute_bars.cn`). */
 export const MinuteBarSchema = z.object({
   /** Bar-end clock as ISO-8601 with the `+08:00` exchange offset. */
   time: z.iso.datetime({ offset: true }),
@@ -363,6 +365,7 @@ export type MinuteBarsPayload = z.infer<typeof MinuteBarsPayloadSchema>;
 
 /** `GET /api/v1/instruments/{symbol}/minute-bars` body. Always HTTP 200. */
 export const MinuteBarsBlockSchema = z.object({
+  ...feedProvenance,
   status: ProfileBlockStatusSchema,
   data: MinuteBarsDataSchema.optional(),
   note: z.string().optional(),
@@ -422,6 +425,7 @@ export type DepthData = z.infer<typeof DepthDataSchema>;
 
 /** `GET /api/v1/instruments/{symbol}/depth` body. Always HTTP 200. */
 export const DepthBlockSchema = z.object({
+  ...feedProvenance,
   status: ProfileBlockStatusSchema,
   data: DepthDataSchema.optional(),
   note: z.string().optional(),

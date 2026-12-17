@@ -4,6 +4,7 @@ import {
   BIYING_BASE_URL,
   BIYING_MAX_WINDOW_MS,
   type BiyingCredentialOptions,
+  biyingHistoryPath,
   createBiyingKeyResolver,
   parseBiyingDaily,
   requireBiyingKey,
@@ -18,7 +19,7 @@ import { RESEARCH_USER_AGENT } from "./shared";
  *
  * 与日线同一路径、同一响应形状（`[{a,c,h,l,o,pc,sf,t,v}]`），只有 `level` 变成
  * `w` / `m` / `y`。实测（2026-12-09，601857）：周 978 根、月 230 根、年 20 根，
- * 升序返回，`t` 是周期末交易日。
+ * 升序返回，`t` 是厂商周期标签，可能是周日，不是实际交易时钟。
  *
  * 复权与窗口规则完全复用日线：`fq` = f/b/n，`st`/`et` 闭区间，不传窗口时由端点
  * 自行推导（默认 120 根）。归一化复用 `parseBiyingDaily`——三种周期共用一套
@@ -32,7 +33,7 @@ export interface ExtendedBarsVariant {
   id: string;
   capability: string;
   title: string;
-  windowDays: number;
+  periodDays: number;
 }
 
 export const BIYING_EXTENDED_BARS: readonly ExtendedBarsVariant[] = [
@@ -41,21 +42,21 @@ export const BIYING_EXTENDED_BARS: readonly ExtendedBarsVariant[] = [
     id: "cn.equity.weekly_biying",
     capability: "equity.weekly.cn",
     title: "个股周线（必盈数据 history，前复权）",
-    windowDays: 1_500,
+    periodDays: 7,
   },
   {
     level: "m",
     id: "cn.equity.monthly_biying",
     capability: "equity.monthly.cn",
     title: "个股月线（必盈数据 history，前复权）",
-    windowDays: 3_600,
+    periodDays: 31,
   },
   {
     level: "y",
     id: "cn.equity.yearly_biying",
     capability: "equity.yearly.cn",
     title: "个股年线（必盈数据 history，前复权）",
-    windowDays: 8_000,
+    periodDays: 366,
   },
 ];
 
@@ -122,50 +123,43 @@ export function createBiyingExtendedBarsEndpoint(
     capability: variant.capability,
     vendor: "biying",
     notes:
-      `与日线同一上游路径，level=${variant.level}（周/月/年）。实测 601857：周 978 根 / 月 230 / 年 20，升序、t 为周期末交易日。` +
+      `与日线同一上游路径，level=${variant.level}（周/月/年）。实测 601857：周 978 根 / 月 230 / 年 20，升序、t 是周期标签而非交易时钟。` +
       "窗口默认从 limit 推导并限制 10 年；复权 f/b/n；归一化复用日线解析器（同一 bar 契约）。",
     buildRequest: (values) => {
       const key = requireBiyingKey(resolveKey, variant.id);
-      const { fromMs, toMs } = resolveBiyingDailyWindow(values, now());
+      const window = resolveBiyingDailyWindow(values, now());
+      const { toMs } = window;
+      const span = Math.min(3652, (Number(values.limit ?? 120) + 1) * variant.periodDays);
+      const fromMs = values.from ? window.fromMs : toMs - span * 86400000;
       const fq = ADJUST_BY_NAME[String(values.adjust)] ?? "f";
       const code = toBiyingCode(String(values.symbol));
       const query = new URLSearchParams({
         st: shanghaiDateOf(fromMs).replaceAll("-", ""),
         et: shanghaiDateOf(toMs).replaceAll("-", ""),
+        lt: String(values.limit ?? 120),
       });
-      const base = code.endsWith(".BJ")
-        ? `${BIYING_BASE_URL}/bj/history/${code.replace(".BJ", "")}/${variant.level}/${fq}`
-        : `${BIYING_BASE_URL}/hsstock/history/${code}/${variant.level}/${fq}`;
       return {
-        url: `${base}/${key}?${query.toString()}`,
+        url: `${biyingHistoryPath(code)}/${variant.level}/${fq}/${key}?${query.toString()}`,
         headers: { Accept: "application/json", "User-Agent": RESEARCH_USER_AGENT },
       };
     },
-    read: async (fetchResponse) => {
+    read: async (fetchResponse, p) => {
       const rows = await fetchResponse.json();
-      return { rows, symbol: symbolFromUrl(fetchResponse) };
+      return { rows, symbol: toBiyingCode(String(p.symbol)), limit: p.limit };
     },
     parse: (body) => {
       const record =
         body !== null && typeof body === "object" && !Array.isArray(body)
           ? (body as Record<string, unknown>)
           : undefined;
-      const raw = record !== undefined && Array.isArray(record.rows) ? record.rows : body;
-      const parsed = parseBiyingDaily(raw);
+      const parsed = parseBiyingDaily(body);
       return {
         interval: INTERVAL_BY_LEVEL[variant.level],
         ...(parsed.symbol === undefined ? {} : { symbol: parsed.symbol }),
-        bars: parsed.bars,
+        bars: parsed.bars.slice(-Number(record?.limit ?? 120)),
       };
     },
   });
-}
-
-function symbolFromUrl(fetchResponse: unknown): string | undefined {
-  const url = (fetchResponse as { url?: unknown }).url;
-  if (typeof url !== "string") return undefined;
-  const match = /\/(\d{6}\.(?:SH|SZ|BJ))\//.exec(new URL(url).pathname);
-  return match?.[1];
 }
 
 export const biyingExtendedBarsEndpoints: EndpointDefinition[] = BIYING_EXTENDED_BARS.map(

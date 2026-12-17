@@ -24,7 +24,7 @@ export function Logo({ className }: { className?: string }) {
           <circle cx="17" cy="9.5" r="2" className="fill-accent" />
         </svg>
       </span>
-      <span className="flex flex-col leading-none">
+      <span className="hidden flex-col leading-none sm:flex">
         <span className="text-[13px] font-semibold tracking-[0.28em] text-foreground">EPOCH</span>
         <span className="mt-1 text-[9px] uppercase tracking-[0.2em] text-faint">
           {t("brand.tagline")}

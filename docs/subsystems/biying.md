@@ -1,10 +1,26 @@
 # 必盈数据（biyingapi）数据源
 
-> 状态：现行 | 最后核对：2026-12-06 | 相关代码：`packages/datasource/src/endpoints/equity.daily-biying.ts`、`equity.quote-biying.ts`、`quote.batch-biying.ts`、`equity.universe-biying.ts`、`equity.minute-bars-biying.ts`、`equity.depth-biying.ts`、`equity.pools-biying.ts`、`equity.sectors-biying.ts`、`index.daily-biying.ts`、`index.quote-biying.ts`、`packages/datasource/src/{vendors,host-policy}.ts`、`apps/api/src/routes/{instruments,market,quotes}.ts`、`apps/api/src/services/market.ts`
+> 依据：[日线与凭据](../../packages/datasource/src/endpoints/equity.daily-biying.ts) · [单股](../../packages/datasource/src/endpoints/equity.quote-biying.ts) · [全市场](../../packages/datasource/src/endpoints/cn.quote-all-biying.ts) · [逐笔](../../packages/datasource/src/endpoints/equity.ticks-biying.ts) · [资金分档](../../packages/datasource/src/endpoints/equity.moneyflow-biying.ts) · [股池](../../packages/datasource/src/endpoints/equity.pools-biying.ts) · [股池样本](../../packages/datasource/src/__tests__/biying-batch3.test.ts) · [行情契约](../../apps/api/src/contracts/market.ts) · [市场路由](../../apps/api/src/routes/market.ts) · [错误分类](../../packages/datasource/src/biying.ts) · [文档检查](../../packages/datasource/src/biying-docs-cli.ts) · [路径比对](../../packages/datasource/src/biying-docs.ts) · [契约测试](../../packages/datasource/src/__tests__/biying-contract.test.ts) · [编号清单](../../packages/datasource/src/endpoints/biying-manifest.ts) · [补充适配器](../../packages/datasource/src/endpoints/biying-catalog.ts) · [样本计划](../../packages/datasource/src/biying-verify.ts) · [验收入口](../../packages/datasource/src/biying-verify-cli.ts) · [离线覆盖](../../packages/datasource/src/__tests__/biying-catalog.test.ts) · [发布规则](../../packages/datasource/src/biying-schedule.ts) · [时钟回归](../../packages/datasource/src/__tests__/biying-schedule.test.ts) · [券商撮合](../../packages/datasource/src/broker-opening.ts) · [撮合验证](../../packages/datasource/src/__tests__/broker-opening.test.ts)
+
+## 覆盖与验收
+
+[官方文档中心](https://www.biyingapi.com/doc-center#api-docs)各分类共享导航。按编号去重，不按页面、请求次数或端点计数。当前清单的 200 项中，40 项使用 37 个专用适配器（股池等共用端点，#247 和 #293 各分五个周期），150 项由参数族生成，共 187 个端点。#313–321 未购 Pro，#291 需要企业专属域名，这 10 项只保留文档审计，不注册、不调用、不进入探针或订阅。普通 VIP 全市场接口仍可用。编号是映射依据，不把上游标题当稳定标识。
+
+- `pnpm --filter @epoch/datasource audit:biying`：只读公开导航，双向核对编号、主机、路径前缀，并核对授权范围内的标题和数据更新规则，不读取证书。新增、缺失、冲突或路径变化需人工审阅，不自动放行。
+- `pnpm --filter @epoch/datasource test src/__tests__/biying-catalog.test.ts`：离线逐项验证样本路径、入参、响应识别、禁用、脱敏和截断。合成行只验证契约，不证明供应商实际有数据。
+- `pnpm --filter @epoch/datasource verify:biying` 默认不联网。追加 `--live 243 247` 仅验指定编号；`--live --all` 才运行当前可执行的 198 个样本。直连白名单适配器，不用缓存或备用源；单进程串行，避免与其他采集重叠。按编号和分支读 JSONL：`ok` 表示非空，另看过滤数及截断；`empty` 不等于数据完整，`host_blocked` 未发出。限流、证书拒绝或取消中止批次。遇到 403 应核对相应产品和授权，不自动补跑。
+
+厂商时钟是预计发布时间，不是可用证明。编号、标题、更新周期、发布时间窗同源；时段内更新与日终更新可共存。发布边界会切换慢数据缓存键，避免沿用上一期结果；只有按需读取或已启用的[刷新订阅](agent-automations.md#数据日历与系统轨迹)才会实际请求。文档未说明具体时刻的归档不编造时间。
+
+### 补充数据的边界
+
+在系统数据源按中文名或编号搜索，如 `cn.market.by_122`（概念板块资金路线图）。先查接口详情的参数与样本。开启身份认证时，手动执行补充接口至少需要 researcher；常规探针不扫描这些产品。业务要自动采用时，先确认单位、时间截面、复权、缺失语义和授权，再接到对应的标准能力，不能直接把供应商数值混入行情或回测。
+
+补充响应保留 `documentId` 和 `units: vendor`，按厂商顺序返回前 N 条有效行，通常默认 100、最多 500，最新分时最多 5。`received` 是本次读取行数，`skipped` 是无法识别的行数，`truncated` 只标识本地截断，不证明上游完整性。#109/#110 默认超时 180 秒（普通接口 20 秒，调用方显式的更短期限仍优先），可指定最多 5000 行，按完整 JSON 元素读取，16 MiB 上限。截断结果只代表前缀，不能作为全市场持仓样本。#263 是分钟指标，最多两个连续自然日，逐行校验交易日期，不能推断每个股票都有数据。#313–321 属于深度行情，独立于普通行情与全市场快照；业务码 108 归为产品授权拒绝，单独的 HTTP 403 不足以确定原因。
 
 ## 结论 / 契约
 
-必盈数据（`https://api.biyingapi.com`，批量接口在 `https://all.biyingapi.com`）已作为 `@epoch/datasource` 的厂商 `biying` 接入。用户把它定位为**未来的主力数据源**，当前为「接入 + 离线/短探针验证」，因此所有 endpoint 都是 `probation`，且**代码里的默认 capability 顺序只在一处按计划前移**（分钟线，见下）：
+必盈数据以 `biying` 接入，下面是常用能力，实时等级和授权以运行时为准。
 
 | endpoint                       | capability              | 内容                                     | tier        | 传参形状                                    |
 | ------------------------------ | ----------------------- | ---------------------------------------- | ----------- | ------------------------------------------- |
@@ -20,10 +36,10 @@
 | `cn.index.quote_biying`        | `index.quote.cn`        | 指数实时快照（`hsindex/real/time`）      | `probation` | `{ symbol }`                                |
 
 - 凭据：`BY_API_KEY`，由 `loadRootEnv()` 从 `.epoch/secret.json` 载入。**licence 在 URL 路径里**（不是 header），所以「请求 URL 本身是密钥」：本层不打印 URL、错误消息不回显 licence、探测/缓存/日志/文档/fixture 一律不含真实值。
-- 默认不改主源顺序：`biying` 的 `costTier` 暂标 `free`（与 `fuyao` 同一处理），避免「付费源自动排最前」在 `probation` 期就把未长期验证的源变成主源。切换用 `VENDOR_PRIORITY=biying`（推荐长期顺序 `VENDOR_PRIORITY=biying,fuyao`），**不改业务调用点**。验证稳定后再把 `costTier` 改为 `paid`，即可正式接管主源。
-- **默认前移只有两处**：分钟线 `cn.equity.minute_bars_biying` 声明 `fallbacks: ["cn.equity.minute_bars"]`，因此在 `equity.minute_bars.cn` 链中排在已认证的新浪之前（`primary` 为 biying）；指数实时 `cn.index.quote_biying` 声明 `fallbacks: ["cn.index.quote.tencent"]`，因此在 `index.quote.cn` 链中排在已认证的腾讯行之前（`primary` 为 biying，腾讯保留为声明的备用源）。两处在无 `BY_API_KEY` 时都会被整厂排除，链首回到原免费源，**未配置密钥的安装行为与接入前完全一致**。API `/instruments/{symbol}/minute-bars`、`/index/quotes` 与 `/market/overview` 都走能力解析，因此有密钥即自动用必盈。
+- 付费源顺序、禁用与显式覆盖见[供应商解析规则](../design/vendor-abstraction.md)。配置了密钥不等于获得了所查产品授权；确认实际 `usedId`、数据时间和降级原因。
 - 未配置密钥时：capability 解析按 `requiresEnv` 把 biying 整体排除（`vendor_unconfigured`），链落到既有免费源；直接调 endpoint 会在 `buildRequest` 阶段失败为 `invalid_request`，**不发起请求**。
-- 范围：日线（`level=d`）、5/15/30/60 分钟、五档盘口、指数日线、指数实时快照、涨跌股池（涨停/跌停/强势/次新/炸板）、板块列表/板块成分股、多股实时快照（`/hsrl/ssjy_more`，一次 ≤20 只）已接；**周/月/年（`w/m/y`）尚未接**。北交所列表/日线/盘口在厂商的另一组 `/bj/*` 路径上，标的参数型接口**明确拒绝 `.BJ`**，不做「用沪深路径查北交所」的猜测；但池/板块响应里的 `dm` 由厂商直接给出（实测次新池含 `920319.BJ`），不是调用方传入的 symbol，因此按 920xxx→`.BJ` 归一化，不受该限制。
+- [长周期](../../packages/datasource/src/endpoints/equity.extended-bars-biying.ts)与[北交所](../../packages/datasource/src/endpoints/cn.bse-biying.ts)有单独适配，不能拿沪深股票裸码路由代替指数或其他市场。周、月、年线日期是厂商周期标签，可能落在休市日，不代表最后成交日，更不能作为当时可知时间。
+- 单股公开快照、资金分档、逐笔在去掉市场后缀前检查代码范围。`000001.SH` 和 `399001.SZ` 不得进入这三条股票路径；裸 `000001` 按深市股票处理。前缀检查不能代替上市状态或历史股池证明。
 
 ## 凭据与 URL
 
@@ -32,7 +48,7 @@ GET https://api.biyingapi.com/hsstock/history/{code}.{market}/{level}/{fq}/{lice
 GET https://api.biyingapi.com/hsstock/real/five/{code}/{licence}
 GET https://api.biyingapi.com/hsindex/history/{code}.{market}/d/{licence}?st=YYYYMMDD&et=YYYYMMDD&lt=N
 GET https://api.biyingapi.com/hsindex/real/time/{code}.{market}/{licence}
-GET https://api.biyingapi.com/hsrl/ssjy/{code}.{market}/{licence}
+GET https://api.biyingapi.com/hsrl/ssjy/{code}/{licence}
 GET https://api.biyingapi.com/hsrl/ssjy_more/{licence}?stock_codes={code1},{code2},…
 GET https://api.biyingapi.com/hslt/list/{licence}
 GET https://api.biyingapi.com/hslt/{ztgc|dtgc|qsgc|cxgc|zbgc}/{yyyy-MM-dd}/{licence}
@@ -40,7 +56,7 @@ GET https://api.biyingapi.com/hslt/primarylist/{licence}
 GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 ```
 
-- `{licence}` 来自 `process.env.BY_API_KEY`（36 位字符串，实际值只在 `.epoch/secret.json`）。
+- 系统 → 配置中的必盈 API Key 对应 `BY_API_KEY`。进程环境优先于密钥文件，修改后重启 API 再做单接口验证。
 - `buildRequest` 是唯一拼接 licence 的地方；endpoint 的 `sourceUrl` 只写不带 licence 的路径前缀，所以 `GET /api/v1/datasource/interfaces` 的序列化描述不会泄露它。
 - 厂商的错误响应可能把 licence **原样回显**（实测 404 响应体含 `licence` 字段），因此本层从不透传原始响应体，只保留 `code`/`message` 的语义。
 
@@ -50,10 +66,10 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 
 | 平台参数      | 上游参数               | 约定                                                                                                                                                                                     |
 | ------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `symbol`      | 路径 `{code}.{market}` | 平台形 `600519.SH` 直用；裸码按前缀补交易所（`600519`→`.SH`，`000001`→`.SZ`）。9xxxxx 前缀有歧义，北交所必须显式 `.BJ`，而本端点对 `.BJ` 抛错（未接 `/bj/*`）。                          |
+| `symbol`      | 路径 `{code}.{market}` | 沪深按市场后缀或裸码映射，北交所用显式 `.BJ` 进入 `/bj/history`。                                                                                                                        |
 | `from` / `to` | `st` / `et`            | `YYYY-MM-DD` → `YYYYMMDD` 闭区间。缺省时按 `limit` 估算窗口（≈5 交易日/7 自然日 + 余量，最少 30 天），`to` 缺省取「今天（东八区）」。**不会**发不带 `st/et` 的请求（那会返回全部历史）。 |
-| `limit`       | `lt`                   | 1–500，默认 120。语义是「窗口内最新 N 条」（实测 `lt=2` 返回窗口最后 2 个交易日，升序），不是取回后再裁尾。上限 500 与其它 `equity.daily.cn` 成员对齐。                                  |
-| `adjust`      | `{fq}`                 | 默认 `forward`；`forward`/`qfq`→`f`（前复权，厂商默认），`backward`/`hfq`→`b`（后复权），`none`→`n`（不复权）。分钟级只允许 `n`，本轮未接分钟。                                          |
+| `limit`       | `lt`                   | 1–500，默认 120。无 `from` 才传 `lt`；显式起始日期取整个窗口，调用方若需尾部 N 根应自行裁剪。                                                                                            |
+| `adjust`      | `{fq}`                 | 默认 `forward`；`forward`/`qfq`→`f`（前复权，厂商默认），`backward`/`hfq`→`b`（后复权），`none`→`n`（不复权）。分钟级只允许 `n`。                                                        |
 | —             | `{level}`              | 固定 `d`。                                                                                                                                                                               |
 
 窗口跨度上限 **10 年**：厂商 docx 没有给硬上限（并说明「不设置开始/结束时间则为全部历史数据」），本端点为**平台侧保守上限**，超过在参数校验阶段以 `invalid_params` 拒绝，避免一次拉全历史。错误消息会说明这是平台上限而不是厂商拒绝。
@@ -83,13 +99,12 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 
 归一化：`{ symbol?, price, prevClose, change, changePercent, open, high, low, volume, amount, turnoverRate?, amplitude?, pe?, pb?, marketCap?, floatMarketCap?, date?, time?, timestamp? }`
 
-- **`v` 单位是「万手」→ ×1,000,000 为股。这是实测结论，与厂商 docx 表格不一致**：docx 的「实时交易(公开数据)」字段表写的是 `v | 成交量（手）`，但 2026-12-06 实测 600519.SH 返回 `v=5.75`、`cje=8,658,151,399` 元、现价 1513 元。交叉验证：`cje ÷ 成交均价` ≈ 5.72–5.75M 股（用收盘价 1513 算得 5,722,506；用日内均价算更接近 5.75M），`v=5.75 万手`=5,750,000 股，两者一致；若按 docx 的「手」理解（575 股）则荒谬。同场 Fuyao 快照返回 5,751,546 股。**厂商若修正文档需复核乘数**，复核方法就写在这里：`v × 1,000,000 ≈ cje ÷ 当日成交均价`，且与另一源成交量同量级。
+- 单股与全市场公开快照的 `v` 同时兼容官方手数和历史万手样本。分别乘 100、1,000,000，只有一个候选让 `成交额 / 股数 / 现价` 落在 [0.5, 2] 才接受；成交量和金额同时为零例外。此为平台量级检查，不是用价格估算股数。冲突时单股拒绝，全市场跳过；重复代码隔离，全坏报错。不能把此规则套到逐笔、多股或日线。
 - `p`/`yc`/`o`/`h`/`l` 为当日**不复权**原始价；`pc` 是百分数（`1.89` = +1.89%），归一化为比率 `changePercent = pc / 100`（与平台 `QuoteSchema.changePercent` 一致）；`ud` 缺失时用 `p − yc` 推导。
 - `hs`（换手率 %）与 `zf`（振幅 %）同样 `/100` 归一化为比率；`sz`/`lt` 映射总/流通市值（元）；`pe`/`sjl` 映射 `pe`/`pb`。其余字段（`lb`/`fm`/`zs`/`zdf60`/`zdfnc`）未纳入归一化。
 - `t`（交易所本地时间，实测格式 `2026-12-04 15:35:03`）→ `date` + `time` + `timestamp`（按 `+08:00` 解析成 ISO-8601 UTC）；`t` 不可解析时三者省略，不伪造时钟。
-- **响应没有中文名，也没有 symbol**：不伪造 `name`；`symbol` 从请求 URL 回填，无 URL 时省略。盘后返回的是最近一个交易日的收盘快照（实测周末读到周五 15:35 的数据），不是「当前时间」。
+- `symbol` 来自校验后的请求，不是响应对身份的独立证明。盘后检查交易日，不把取数时间当作打印时间。
 - 未知/停牌代码若以 `200 + {code}` 返回，按下面的错误映射分类；空对象/空响应/非数值必填字段 → `decode_error`，绝不返回 0 价。
-- 不带 `fallbacks`：声明 fallback 会改变 `quote.snapshot.cn` 的解析顺序；默认主源仍是 `cn.quote.sina`，用 `VENDOR_PRIORITY=biying` 切换。
 
 ## 多股实时快照（`cn.quote.batch_biying`）
 
@@ -140,7 +155,7 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 - 2026-12-06 实测：**5,229 条、250,589 bytes、HTTP 200、137ms**；`jys` 实测为大写 `SZ`(2907)/`SH`(2322)，docx 写的是小写 `sh`/`sz`——两种都接受，`dm` 里已有的后缀优先。
 - 归一化 `{ total, symbols: [{ symbol, name }] }`；`total` 是解析出的条数（**派生值**，厂商列表无 total 字段）。
 - 名称去掉用于对齐的空格（实测 36 条含空格，如 `万 科Ａ` → `万科Ａ`）；无语义的价格/涨跌幅**不输出**（不发 `null` 冒充「已取到但为空」）。
-- 无分页、无北交所（京市是另一个 `/bj/list/all` 接口，未接）。200 + 空数组按 `decode_error` 处理（A 股列表为空=故障）；全坏行同理。
+- 无分页、无北交所（京市另走 `/bj/list/all`）。200 + 空数组或全坏行按 `decode_error` 处理。
 - 列表每日 16:20 更新，故缓存 TTL 1 小时（`cacheTtlSec=3600`）。
 
 ## 分钟 K 线（`cn.equity.minute_bars_biying`）
@@ -153,7 +168,7 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 | `interval`    | 路径 `{level}`         | `5m`/`15m`/`30m`/`60m` → `5`/`15`/`30`/`60`，默认 `5m`。                                                                                                                                                                   |
 | —             | 路径 `{fq}`            | **固定 `n`**：厂商文档明确「分钟级无除权数据，对应的参数为 n」。                                                                                                                                                           |
 | `from` / `to` | `st` / `et`            | `YYYY-MM-DD` → `YYYYMMDD` 闭区间。缺省按 `limit` 与周期推导有界窗口（5m 48 根/日、15m 16、30m 8、60m 4，加周末/假期余量，最少 10 天）；**不会**发不带 `st/et` 的请求。显式窗口 >2 年按平台侧上限以 `invalid_params` 拒绝。 |
-| `limit`       | `lt`                   | 窗口内最新 N 条，1–500，默认 240（≈5 个交易日的 5m）。                                                                                                                                                                     |
+| `limit`       | `lt`                   | 窗口内最新 N 条，1–1000，默认 240（≈5 个交易日的 5m）。                                                                                                                                                                    |
 
 ### 响应（裸 JSON 数组，无信封）
 
@@ -207,7 +222,7 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 | `broken`     | `zbgc`   | 炸板池 | 27 行           |
 
 - **跌停池路径是 `dtgc`，不是 `dtg`**：实测 `GET /hslt/dtg/2026-12-04` 返回 HTTP **502**、body `{"code":502,"message":"bypass miss; FastAPI removed"}`；`/hslt/dtgc/...` 返回 57 行。docx 也写 `dtgc`，`/dtg` 属旧路径。
-- 归一化统一行：`{ symbol, name, price, changePercent, amount?, turnoverRate?, boardCount?, firstSealTime?, lastSealTime?, sealAmount?, brokenCount?, reason? }`。
+- 梯队只用 `consecutiveBoards`（`lbc` 为正整数才提供）。`boardCount` 仍兼容累计板数；用股池测试核对：只有 `tj=5/3` 时总板数为 3，连续板数未知，不得登记为三连板。
   - `symbol`：厂商池的 `dm` 是**裸 6 位代码**（与股票列表的 `000001.SZ` 不同），补 `.SH`/`.SZ`；`920xxx` 归 `.BJ`（北交所新代码段，必须先于「9→沪」通用规则判定，否则会被错标成沪市 B 股）。实测次新池含 `920319.BJ`。
   - `name` ← `mc`（去对齐空格）；`price` ← `p`；`changePercent` ← `zf/100`（`broken` 池例外，见下）；`amount` ← `cje`（元）；`turnoverRate` ← `hs/100`；`sealAmount` ← `zj`（封板/封单资金，元）；`brokenCount` ← `zbc`（涨停池为炸板次数、跌停池为开板次数）；`boardCount` 优先 `lbc`（连板数/连续跌停次数），缺失时取 `tj` 的第二个数（**实测 `tj` 是 `"5/3"` 形式**，docx 写 `x天/y板`，两种都接受）；`reason` ← `rx`（仅强势池）。
   - `firstSealTime`/`lastSealTime` ← `fbt`/`lbt`。**实测是 `HHmmss`（`"092500"`），docx 写 `HH:mm:ss`**；两种都归一化为 `HH:MM:SS`，不可解析则省略（不伪造时钟）。
@@ -237,128 +252,28 @@ GET https://api.biyingapi.com/hslt/sectors/{板块指数名称}/{licence}
 
 ## 错误映射
 
-上游错误分两层：
+执行器在端点解码前统一处理 HTTP 错误和成功响应里的业务码。保留实际 HTTP 状态及受控原因，丢弃原始消息和凭据，不跟随重定向。证书拒绝先检配置，权限不足核对产品，数据缺失核对日期，不连续重试。
 
-1. **HTTP 状态非 2xx**：由 `executeEndpoint` 既有规则分类（429→`rate_limited`；403/501→`upstream_blocked`；其它→`http_error` 并保留 `httpStatus`）。
-2. **HTTP 200 但 body 是错误对象**：本层 `parse` 识别 `{ code, message, … }` 并按下表映射（防御性；docx 只写了成功结构）。
-
-实测：**无效 licence** 返回 HTTP **404**、约 5.2s、body `{"code":404,"message":"Licence证书不存在","licence":"…","reason":"not_found"}`（`licence` 字段是回显，本层绝不透传）。由于非 2xx 在读取 body 之前就被分类，这条真实路径落到 `http_error` + `httpStatus=404`（可降级，备胎源可以接手）；如果厂商以后改成 `200 + {code:404}`，则按下表落到 `upstream_blocked`。
-
-| 上游情况                   | 包内 `code`        | 说明 / 处理                                                                             |
-| -------------------------- | ------------------ | --------------------------------------------------------------------------------------- |
-| body `code` 400/422        | `invalid_params`   | 参数问题；调用方可修复，不重试、不降级。                                                |
-| body `code` 401/403/404    | `upstream_blocked` | licence 无效/无权限/不存在；换源可救，消息不含回显的 licence。                          |
-| body `code` 429 / HTTP 429 | `rate_limited`     | 上游显式限流（基础档 300 次/分钟）。                                                    |
-| body `code` 5xx            | `network_error`    | 上游异常，可降级；本层不重试，节奏交给 host governor。                                  |
-| 其它 body `code`           | `decode_error`     | 未知业务码，不猜测含义。                                                                |
-| HTTP 404（实测坏 licence） | `http_error`       | `httpStatus=404`；非 2xx 不解析 body，故保留 HTTP 语义。                                |
-| 空响应 / 非 JSON / 空对象  | `decode_error`     | 日线空**数组**例外：合法空窗口。                                                        |
-| 缺 `BY_API_KEY`            | `invalid_request`  | `buildRequest` 抛错，**不发请求**；capability 解析期整厂排除（`vendor_unconfigured`）。 |
+| 上游情况                         | 包内 `code`        | 说明 / 处理                                                                             |
+| -------------------------------- | ------------------ | --------------------------------------------------------------------------------------- |
+| body `code` 400/422              | `invalid_params`   | 参数问题；调用方可修复，不重试、不降级。                                                |
+| 401、403、带证书或授权错误的 404 | `upstream_blocked` | `licence_rejected` 或 `entitlement_denied`；不代表市场无成交。                          |
+| body `code` 429 / HTTP 429       | `rate_limited`     | 上游显式限流（基础档 300 次/分钟）。                                                    |
+| body `code` 5xx                  | `network_error`    | 上游异常，可降级；本层不重试，节奏交给 host governor。                                  |
+| 其它 body `code`                 | `decode_error`     | 未知业务码，不猜测含义。                                                                |
+| 其他 404                         | `http_error`       | 区分 `data_missing`、`not_found` 和无可解析正文；不能仅凭状态码推断证书失效。           |
+| 空响应 / 非 JSON / 空对象        | `decode_error`     | 日线空**数组**例外：合法空窗口。                                                        |
+| 缺 `BY_API_KEY`                  | `invalid_request`  | `buildRequest` 抛错，**不发请求**；capability 解析期整厂排除（`vendor_unconfigured`）。 |
 
 ## 限速与礼貌
 
-`api.biyingapi.com` 与 `all.biyingapi.com` 在 `DEFAULT_HOST_POLICY_RULES` 中登记为：**串行（maxConcurrent=1）、最小间隔 500ms（+0–300ms 抖动）、每 UTC 自然日 5000 次**，熔断沿用默认规则（连续 3 次 429/403/501/网络/超时 → 打开 15 分钟，半开只放 1 个探测）。
+普通主机默认串行 500ms。全市场公开快照走 `vip.biyingapi.com`，要求对应授权；按[沪深文档](https://www.biyingapi.com/doc_hs)的独立频率限制，平台强制串行且起始间隔至少 21 秒，配置只能进一步放慢。缓存 30 秒，失败不能改为全市场逐只请求。
 
-厂商基础档是 300 次/分钟；500ms + 串行远低于该上限，5000/日按「会同时服务 capability 链与灌数」的保守预算设定。批量接口（`all.` 主机，1 次/分钟）本轮未接，但预算按同一张表预留。
+请求频率和预算见 [主机策略](../operations/host-politeness.md)，实际授权上限需以所用账号为准。
 
-## 默认顺序与切换
+## 供应商切换
 
-未设 `VENDOR_PRIORITY` 时，已有三个 capability 的解析顺序**与接入前完全一致**；新增的三个 capability 中只有分钟线按计划把 biying 放在链首（因为它声明了新浪回退）：
-
-- `equity.daily.cn`：`cn.equity.daily`（pin blocked）→ `cn.equity.daily_tx`（pin blocked）→ `cn.equity.kline_sina` → `cn.equity.daily_tushare`（无 token 时排除）→ `cn.equity.daily_fuyao` → `cn.equity.daily_biying`；
-- `quote.snapshot.cn`：`cn.quote.sina` → `cn.equity.quote_fuyao` → `cn.equity.quote_biying`；
-- `equity.universe.cn`：`cn.equity.universe`（pin blocked）→ `cn.equity.universe_sina` → `cn.equity.universe_biying`；
-- `equity.minute_bars.cn`：**有 `BY_API_KEY`** 时 `cn.equity.minute_bars_biying`（probation）→ `cn.equity.minute_bars`（certified，声明为 biying 的 fallback）；**无密钥**时 biying 被 `vendor_unconfigured` 排除，链首仍是新浪（与接入前一致）；
-- `quote.depth.cn`：`cn.equity.depth_biying`（唯一成员；无密钥时整条能力不可运行，API 区块降级）；
-- `quote.batch.cn`：`cn.quote.batch_biying`（唯一成员且只做批量；无密钥时整条能力不可运行，API `/api/v1/quotes` 返回 `unavailable` 并提示 `BY_API_KEY`）；
-- `index.daily.cn`：`cn.index.daily_biying`（唯一成员；同上）；
-- `equity.pool.cn`：`cn.equity.pools_biying`（唯一成员；无密钥时 API `/market/pools` 区块降级）；
-- `equity.sector.cn`：`cn.equity.sectors_biying`（唯一成员；无密钥时 API `/market/sectors` 区块降级）。
-
-前移（只动环境变量/配置）：
-
-```bash
-# 推荐长期顺序：必盈在前、Fuyao 次之；两者都排在免费源之前
-VENDOR_PRIORITY=biying,fuyao
-```
-
-```ts
-import { resolveCapabilityChain } from "@epoch/datasource";
-resolveCapabilityChain("equity.daily.cn", { env: process.env }).primary;
-// → "cn.equity.daily_biying"（BY_API_KEY 已配置 + VENDOR_PRIORITY=biying,fuyao）
-resolveCapabilityChain("equity.minute_bars.cn", { env: process.env }).primary;
-// → "cn.equity.minute_bars_biying"（有密钥即如此，无需 VENDOR_PRIORITY；biying 声明了新浪回退）
-```
-
-- `tier` 仍是 `probation`：探针样本还不够长，`certified` 要等连续多日稳定后再人工推进（probe/pin 只降不升的规则见 [tier-policy](../operations/tier-policy.md)）。
-- `costTier` 是代码默认排序的一部分：现在标 `free`，**刻意不使用「付费源自动排最前」**；要正式接管主源时，把 vendor 的 `costTier` 改为 `paid` 并补足探针证据。
-- 灌数/回填直接指定 endpoint id，需要同时覆盖：
-
-```bash
-INGEST_DAILY_ENDPOINT=cn.equity.daily_biying \
-INGEST_DAILY_WINDOW_ENDPOINT=cn.equity.daily_biying \
-pnpm db:ingest --symbol 600519.SH --from 2026-01-05 --to 2026-01-10 --dry-run
-# [ingest] usedId=cn.equity.daily_biying degraded=false adjustment=qfq
-```
-
-## 真实联调与证据（2026-12-06）
-
-第一批（daily/quote/universe）每接口 ≤2 次计划内请求、间隔 ≥500ms；实际共 6 次（daily 3 / quote 2 / universe 1，其中多出的 1 次 daily 是灌数 dry-run 验证）：
-
-| 调用                                                 | 结果                                                                                                                                                                                                              |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `daily`，600519.SH，`st=20260105&et=20260110&lt=100` | HTTP 200、215ms、592 bytes，**5 根**（01-05…01-09）；01-05 `o=1356.98 c=1397.98 v=70949 a=10,018,086,372`；`x-served-by: history-redis`                                                                           |
-| `daily` 同窗口 `lt=2`                                | HTTP 200、89ms、237 bytes，返回窗口**最后 2 个交易日** 01-08、01-09（升序）→ 确认 `lt` 语义                                                                                                                       |
-| `quote`，600519.SH                                   | HTTP 200、59ms、313 bytes；`t=2026-12-04 15:35:03 p=1513 pc=1.89 ud=28 v=5.75 cje=8,658,151,399 hs=0.46 zf=3.08 o=1489.88 h=1518.51 l=1472.8 yc=1485 sz=lt=1,891,373,462,313`                                     |
-| `quote`，篡改 1 位 licence                           | HTTP **404**、5.2s、108 bytes：`{"code":404,"message":"Licence证书不存在","reason":"not_found"}`；确认错误格式与回显风险                                                                                          |
-| `universe`（`/hslt/list`）                           | HTTP 200、137ms、**250,589 bytes、5,229 条**；`jys` 全部大写 SH/SZ；36 条名称含对齐空格                                                                                                                           |
-| `db:ingest --dry-run`（biying daily）                | `usedId=cn.equity.daily_biying`、`degraded=false`、`tier=probation`、`adjustment=qfq`、`fetched=5 mapped=5 dropped=0`，与库内 5 根**逐字段一致**（`inserted=0 updated=0 skipped=5`）→ 手→股的换算与已入库数据对齐 |
-
-- 与 Fuyao 对比：同一 01-05 交易日成交量 `biying 70949 手 ×100 = 7,094,900 股` vs `Fuyao 7,094,942 股`（差 42 股，属手/股取整差异）；快照成交量 `5.75 万手 = 5,750,000` vs `Fuyao 5,751,546`（差 1,546 股，同量级）。
-
-第二批（分钟线 / 五档 / 指数日线）同样每接口 ≤2 次**有效数据请求**、间隔 ≥500ms。诊断期有 1–2 次因 PowerShell `Invoke-WebRequest` 破坏查询串导致厂商按坏 licence 返回 404 的无效请求（改用 Node `fetch` 后复现成功，未重试轰炸）：
-
-| 调用                                                                      | 结果                                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `depth`，`/hsstock/real/five/600519`                                      | HTTP 200；`ps=[1513.66,1513.96,1514.70,1514.77,1514.88]`、`pb=[1513.00,1512.44,1512.28,1512.25,1512.12]`、`vs=[1,1,4,1,1]`、`vb=[5,2,1,2,1]`、`t=2026-12-04 15:30:10`；同场新浪 quote 五档买量 464/200/100/200/100 股 ⇒ 四个档位 ×100 吻合 → 确认量单位手 |
-| `minute`，600519.SH，5m，`st=20261201&et=20261206&lt=3`                   | HTTP 200、370 bytes、**3 根**（14:50/14:55/15:00，升序）；14:50 `v=2610 a=394,756,563` ⇒ `a/(v×100)≈1512.48` 落在 1511.01–1513.85 → 确认手→股；`lt` 语义=窗口内最后 N 条                                                                                  |
-| `index`，000300.SH，`st=20261120&et=20261206&lt=5`（`lt` 参数）           | HTTP 200、620 bytes、5 根（11-30…12-04）；11-30 `v=273,424,267 a=703,119,399,465` ⇒ `a/(v×100)≈25.71` 元/股 → 确认手→股                                                                                                                                   |
-| `index` 同窗口改用 `&%3C=5`（文档里的 `<` 参数原名）                      | HTTP 200、1,362 bytes、返回 11-20… 而不是"窗口最后 5 条" → 说明 `lt` 才是"尾部 N 条"，`<` 是旧文档字段，本层统一用 `lt`                                                                                                                                   |
-| API `GET /api/v1/instruments/600519.SH/depth`（curl，热重载后的本地 API） | HTTP 200 `{"status":"ok","data":{"asks":[5 档],"bids":[5 档],"time":"2026-12-04T15:30:10+08:00"}}`；量均为股（100/400/500…）                                                                                                                              |
-| API `GET /api/v1/instruments/600519.SH/minute-bars?interval=5m&limit=3`   | HTTP 200 `{"status":"ok","data":{"symbol":"600519.SH","interval":"5m","bars":[3 根]}}`，与上面的 biying 探针逐字段一致（含 `1512.1200000000001` 这类原始浮点）→ API 已通过能力链取到必盈分钟线                                                            |
-| API `GET /api/v1/instruments/AAPL/depth`                                  | HTTP 200 `{"status":"unavailable","note":"Order book unavailable (invalid_params)."}` → 非 A 股优雅降级，不 5xx、不伪造盘口                                                                                                                               |
-
-- 离线回归：`pnpm --filter @epoch/datasource test` **456 条全绿**（原 414），其中 `src/__tests__/biying-batch2.test.ts` 新增 **42 条**（分钟时间解析/升序/去重/坏行/skipped、volume 手→股换算、五档排序与坏档/单边空/时钟缺失、指数 v 单位与坏行、缺密钥 0 请求、body 错误码映射、三条能力链顺序与回退、descriptor 不泄露 licence）；离线探针 sweep 的 fixture 同步覆盖三个新接口。
-- API 回归：`pnpm --filter @epoch/api test` **486 条全绿**（原 476；新增 `routes/instruments-depth.test.ts` 10 条：depth 区块正常/降级/非 A 股/坏 payload、minute-bars 能力解析与 15/30/60、超必盈上限走新浪、整链失败降级、非法 interval 400、OpenAPI operationId），datasource 接口清单计数 29→32。
-
-第三批（涨跌股池 + 板块列表/明细）每池/接口 1 次有效请求、顺序执行且间隔 ≥500ms；共 9 次（池 5 + 板块 3 + 旧路径诊断 1）：
-
-| 调用                                           | 结果                                                                                                                                        |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/hslt/ztgc/2026-12-04`（涨停池）              | HTTP 200、8,216B、197ms、**37 行**；首行 `000555 神州信息 zf=9.972 p=11.8 fbt=lbt=092500 zj=251,135,860 lbc=2 tj="6/3"`                     |
-| `/hslt/dtg/2026-12-04`（旧路径，诊断 1 次）    | HTTP **502**、54B：`{"code":502,"message":"bypass miss; FastAPI removed"}` → 核对 docx 后确认正确路径是 `dtgc`，未在旧路径重试              |
-| `/hslt/dtgc/2026-12-04`（跌停池）              | HTTP 200、13,463B、203ms、**57 行**；首行 `002199 东晶电子 zf=-10.009 lbt=143906 zj=50,509 zbc=1 lbc=1`                                     |
-| `/hslt/qsgc/2026-12-04`（强势池）              | HTTP 200、31,857B、105ms、**137 行**；首行 `688489 三未信安 zf=20.005 tj="5/3" rx="60日新高且近期多次涨停"`                                 |
-| `/hslt/cxgc/2026-12-04`（次新池）              | HTTP 200、35,714B、106ms、**155 行**；首行 `920319 天广实 zf=-11.07 kb=2 od=ipod=2026-12-03` → 证实北交所 920xxx 需映射 `.BJ`               |
-| `/hslt/zbgc/2026-12-04`（炸板池）              | HTTP 200、6,268B、57ms、**27 行**；首行 `002104 恒宝股份 zdf=8.025 / zf=4.435 fbt=092500 zbc=4` → 证实 `broken` 涨跌幅是 `zdf`、`zf` 是振幅 |
-| `/hslt/primarylist`（板块目录）                | HTTP 200、**174,256B、142ms、8,637 行**；行只有 `mc`：`000809`、`GN玻璃`、`1000SW1交通运输`…                                                |
-| `/hslt/sectors/000809`（板块明细，数字 token） | HTTP 200、2,397B、61ms：`{sector_name:"000809",count:49,stocks:[49 只农林牧渔]}` → numeric token 与文本 token 走同一路径                    |
-| `/hslt/sectors/GN玻璃`（板块明细，文本 token） | HTTP 200、1,440B、59ms：`{sector_name:"GN玻璃",count:29,stocks:[南玻Ａ、安彩高科…]}` → `sector_name` 只是回显请求 token                     |
-
-- 离线回归：`pnpm --filter @epoch/datasource test` **489 条全绿**（原 456；新增 `src/__tests__/biying-batch3.test.ts` **33 条**：五种池的字段差异与坏行/空池、920→.BJ、fbt/lbt 两种时钟、tj→boardCount、日期下界、缺密钥 0 请求、licence 不泄露、板块 primary/detail 解析与空/坏包、两条能力链与离线 probe sweep fixture），离线探针 sweep 同步覆盖两个新接口。
-- API 回归：`pnpm --filter @epoch/api test` **497 条全绿**（原 486；新增 `src/routes/market-pools.test.ts` **11 条**：pools 正常/缺省日期/空池 unavailable/上游失败降级/非法 pool 与日期 400/坏 payload、sectors primary/detail/缺 sector 400/降级、OpenAPI operationId）；`/api/v1/datasource/interfaces` 接口总数 32→34，equity 类别清单已同步。
-
-第四批（多股实时快照 `/hsrl/ssjy_more`）共 5 次请求（1 次混发诊断 + 2 次把 licence 误放 query 的 404 诊断 + 1 次三码批量有效请求 + 1 次单标的对照），顺序执行且间隔 ≥500ms：
-
-| 调用                                                                  | 结果                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 混发诊断 `/hsrl/ssjy_more/{licence}?stock_codes=600519.SH,000001`     | HTTP 200、252B、187ms、**2 行**：`{"error":…}`（带后缀那行）与 `dm="000001" p=12.19 yc=12.1 t=2026-12-04 15:30:00` → 确认 **stock_codes 必须裸码**                                                                                                                                                                                                                                |
-| 三码批量 `/hsrl/ssjy_more/{licence}?stock_codes=600519,000001,000300` | HTTP 200、460B、196ms、**3 行**：600519（`p=1513 yc=1485 ud=28 pc=1.8855 o=1489.88 h=1518.51 l=1472.8 v=57515 pv=5751546 cje=8,658,151,400 zf=3.0781 tr=0.24 pb_ratio=6.84 t=15:30:10`）、000001（`p=12.19 yc=12.1 v=1533255 pv=153325541 cje=1,849,947,000`）、000300（`{"error":"不存在 000300的数据，请检查股票代码是否正确"}`）→ 一次请求同时验证「部分可用」与 `pv`/`v` 关系 |
-| 单标的对照 `GET /hsrl/ssjy/600519.SH/{licence}`                       | HTTP 200、313B、63ms：`p=1513 yc=1485 ud=28 v=5.75 cje=8,658,151,399 t=15:35:03` → 现价/昨收/涨跌额与批量逐字段一致；`57,515 手 ≈ 5.75 万手` 互洽                                                                                                                                                                                                                                 |
-| 诊断：licence 误放 query（`?licence=…`，2 次）                        | HTTP 404、81B：`{"code":404,"message":"Licence证书不存在","licence":"<被回显的段>","reason":"not_found"}` → 改为路径段后一次成功；本层不向调用方透传该响应体                                                                                                                                                                                                                      |
-
-- 离线回归：`pnpm --filter @epoch/datasource test` **513 条全绿**（原 489；新增 `src/__tests__/quote-batch.test.ts` **24 条**：裸码请求契约/单请求不拆分、`pv` 精确股数与 `v×100` 回退、`{error}` 行与坏行计数、空批/全坏批、`ud/pc` 缺失推导、重复码、body 错误码映射与 licence 不泄露、20 上限、缺密钥 0 请求、1s 缓存窗口、能力链），离线探针 sweep 的 fixture 同步覆盖新接口；A 股 quote 快照 TTL 断言由 5s 同步为 2s。
-- API 回归：`pnpm --filter @epoch/api test` **507 条全绿**（原 497；新增 `src/routes/quotes.test.ts` **10 条**：批量 ok/请求顺序重排/`no-store`、部分成功 `skipped`、空批与坏 payload 降级、缺密钥提示、上游错误码、21 个代码与非法代码 400、OpenAPI operationId）；`/api/v1/datasource/interfaces` 接口总数 34→35，equity 类别清单已同步。
+按 [供应商解析规则](../design/vendor-abstraction.md) 核对已配置的厂商和优先顺序。检查实际返回的来源、时钟和单位，不能从静态目录推断实时可用性。
 
 ## 指数实时快照（`cn.index.quote_biying`）
 
@@ -366,51 +281,17 @@ pnpm db:ingest --symbol 600519.SH --from 2026-01-05 --to 2026-01-10 --dry-run
 
 - 参数：`{ symbol }`，必须是 `000001.SH`/`399001.SZ` 这类带交易所的指数代码；裸 6 位在沪深之间歧义，按参数错误拒绝（不猜）。
 - 归一化：`{ symbol?, price, prevClose, change, changePercent(比率), open?, high?, low?, volume?(股), amount?(元), time }`。`ud` 缺失用 `p−yc` 推导，`pc` 百分数 → `/100`；`time` 必须可用（`t` 坏 → `decode_error`，实时报价不能没有打印时钟），输出 ISO-8601 `+08:00`。
-- **成交量单位在交易所之间不一致**（实测见下表）：沪市指数 `pv == v` 且 `v` 是手；深市指数 `pv ≈ v × 100` 且 `pv` 是股。因此 `volume` 仅在 `pv ≥ v×50` 时直接采用 `pv`，否则用 `v×100`；无 `v` 时按股票接口惯例把 `pv` 当股。`o/h/l/cje` 缺失时省略字段而不是补 0。
+- **成交量单位在交易所之间不一致**：沪市指数 `pv == v` 且 `v` 是手；深市指数 `pv ≈ v × 100` 且 `pv` 是股。因此 `volume` 仅在 `pv ≥ v×50` 时直接采用 `pv`，否则用 `v×100`；无 `v` 时按股票接口惯例把 `pv` 当股。`o/h/l/cje` 缺失时省略字段而不是补 0。
 - 响应无 `symbol`，从 `Response.url` 回填（无 URL 时省略，不猜）；错误消息不回显 licence。
 - 消费方：`GET /api/v1/index/quotes?symbols=000001.SH,399001.SZ,399006.SZ`（≤10 个代码，**无批量上游** → 每个代码一次能力调用），返回 `{status,data?:{quotes,asOf,skipped?},note?}` 且 `Cache-Control: no-store`；任一失败只计 `skipped`，全失败仍 200 `unavailable`。`GET /api/v1/market/overview` 的 `indices` 优先用该能力的实时快照覆盖 DB 摘要的 `quote` 字段（价格/前收/涨跌/涨跌幅/当日高低/成交量/`updatedAt`，**保留 DB 日线派生的 `sparkline`**），并返回 `live: { indices: "live"|"cached"|"missing", asOf, staleSymbols? }`：`asOf` 取最新**行情打印时间**而非请求时间；部分指数未刷新时 `staleSymbols` 列出回退到 DB 的代码；实时不可用或未配置 licence 时回退 DB 摘要、`live.indices="cached"` 且**不发起网络请求**，绝不 5xx。
 
-2026-12-06 直连实测（每代码 1 次请求，间隔 ≥500ms；`cje` 元、`v`/`pv` 原始值）：
-
-| 指数        | p         | yc        | pc(%)   | v           | pv             | pv/v | cje               | 均价校验                |
-| ----------- | --------- | --------- | ------- | ----------- | -------------- | ---- | ----------------- | ----------------------- |
-| `000001.SH` | 3618.689  | 3664.021  | -1.2372 | 538,890,760 | 538,890,760    | 1    | 934,160,268,200   | cje/(v×100)≈17.33 元/股 |
-| `000300.SH` | —         | —         | —       | 203,372,759 | 203,372,759    | 1    | 530,201,972,300   | cje/(v×100)≈26.07 元/股 |
-| `399001.SZ` | 10701.059 | 11035.204 | -3.028  | 710,847,894 | 71,084,789,361 | 100  | 1,089,100,414,200 | cje/pv≈15.32 元/股      |
-| `399006.SZ` | 2354.088  | 2464.506  | -4.4803 | 221,027,885 | 22,102,788,468 | 100  | 524,088,869,400   | cje/pv≈23.71 元/股      |
-
-- `curl /api/v1/index/quotes?symbols=000001.SH,399001.SZ,399006.SZ` → HTTP 200、`status:"ok"`、3 行；`000001.SH`：`price=3618.689`、`prevClose=3664.021`、`change=-45.332`、`changePercent=-0.012372`、`volume=53889076000`、`amount=934160268200`、`time=2026-12-04T15:00:06+08:00`；`asOf=2026-12-04T07:00:06.000Z`（最新打印时钟 15:00:06+08，不是请求时间）；399001/399006 `time=15:00:03+08`。
-- `curl /api/v1/market/overview?market=cn` → `000001.SH` 的 DB 摘要（12-03 收盘 3664.02）被实时覆盖为 `3618.689`，`sparkline` 仍是 DB 日线（30 点）；`live={"indices":"live","asOf":"2026-12-04T15:00:06+08:00"}`；`staleSymbols` 不出现（三个指数都刷新成功）。
-
-- 离线回归：`pnpm --filter @epoch/datasource test` **529 条全绿**（原 513；新增 `src/__tests__/index-quote.test.ts` **16 条**：路径/licence/裸码拒绝、缺密钥 0 请求、p/yc/ud/pc 归一化与手↔股混合单位、缺时钟 decode_error、body 错误码映射、能力链（有/无 licence、VENDOR_PRIORITY、biying 失败回退腾讯）、descriptor 不泄露 licence），离线 probe sweep fixture 同步覆盖新接口。
-- API 回归：`pnpm --filter @epoch/api test` **520 条全绿**（原 507；新增 `src/routes/index-quotes.test.ts` **8 条** 与 `src/services/market-overview.test.ts` **5 条**：按请求顺序/每码一次调用/`no-store`、部分 `skipped`、全失败 `unavailable`、无时钟备用行推导、坏 payload、非法代码 400、OpenAPI operationId；实时覆盖只改 `quote` 并保留 sparkline、`asOf` 取打印时钟、部分刷新 `staleSymbols`、整链失败回退 `cached`、无 licence 不发请求、无 DB 行时 `missing`）；`/api/v1/datasource/interfaces` 接口总数 35→36。
-
-## 未来可接能力
-
-厂商 docx 里已公开、尚未接入（按价值排序）：
-
-1. **周期扩展**：`level=w/m/y`（周/月/年线）；分钟线已接 5/15/30/60（1 分钟为 Pro/企业版 `/pro/history`、`/hsstock/history/full`，需深度行情包，未接）。
-2. **北交所**：`/bj/list/all`、`/bj/history/...`、`/bj/stock/real/time/...`（与沪深分路径）。
-3. **实时多股**：`/hsrl/ssjy_more`（≤20 个代码一次）已接入（见「多股实时快照」）；`all.biyingapi.com/hsrl/ssjy/all`（白金/包年版，约 1 次/分钟）仍未接。
-4. **逐笔/资金流/涨跌停价/行情指标**：`/hsrl/zbjy`、`/hsstock/history/transaction`、`/hsstock/stopprice/history`、`/hsstock/history/{macd,ma,boll,kdj}`。
-5. **基本面**：`/hscp/*`（公司简介、分红、解禁、业绩预告、财务指标、股东）与 `/hsstock/financial/*`。
-
-接入方式不变：新增 endpoint + vendor/capability 标注 + 离线 fixture + 探针，不改业务调用点。
-
 ## 全市场快照的可筛字段（`cn.quote.all_biying`）
 
-`GET https://all.biyingapi.com/hsrl/real/all/{licence}` 是选股器（[screener](screener.md)）的唯一实时信号源：一次返回全市场约 5,930 行，除价格/成交额外还带 `hs`（换手率）、`pe`、`lb`（量比）、`zf`（振幅）、`sjl`（市净率）、`zdf60`（60 日涨跌幅）、`zdfnc`（年初至今涨跌幅）。这些列已归一化为 **optional** 字段：`turnoverRate`（`hs/100`）、`amplitude`（`zf/100`）、`pe`、`pb`（`sjl`）、`volumeRatio`（`lb`）、`pct60`（`zdf60/100`）、`pctYtd`（`zdfnc/100`），缺失一律省略、绝不填 0——选股器把缺失理解为「不参与该条件」。归一化实现在 `packages/datasource/src/endpoints/cn.quote-all-biying.ts`，字段口径与 `cn.equity.quote_biying` 的单标的映射一致。
+`GET https://vip.biyingapi.com/hsrl/real/all/{licence}` 为[选股器](screener.md)、市场地图和竞价窗口提供公开快照。换手率、振幅、60 日与年初至今涨跌幅换算为比率，量比、市盈率、市净率保持数值；缺失字段不参与筛选。多股批量和券商全市场属于不同契约，不能交叉套用单位。
 
 ## 事件类数据可用性（经济日历 / 公告 / 快讯 / 龙虎榜）
 
-针对「事件页」需求，逐项核对厂商 docx（沪深 A 股 API 文档，含行情、资金流、两融、龙虎榜、基金等章节）并做最小联网实测：每个接口 1 次有效请求、串行、间隔 ≥800ms（龙虎榜每日详情为确认 docx 缺失的 `LhbDetail` 字段追加 1 次，共 5 次）；全部 HTTP 200。实测证据落在 [probe-report.json](../data/probe-report.json) 的 `eventsResearch` 键下，**不含 URL 与 licence**。
-
-| 事件类别 | 厂商是否有         | 接口                                                                              | 更新 / 限流                                                 | 实测                                                                                                                          |
-| -------- | ------------------ | --------------------------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 经济日历 | **无**             | —                                                                                 | —                                                           | docx 无宏观/财经日历条目；最接近的「日历」是 `GET /hslt/new/{licence}` 新股日历（发行日历，4,040 行 / 1.88 MB，非宏观事件）。 |
-| 公告     | **部分**           | `GET /hitc/jrts/{licence}`「今日交易提示」                                        | 每日 15:40；300 次/分钟（体验版等），包年 3,000，白金 6,000 | HTTP 200、279ms、102 KB；`t=2026-12-04`；`szgg` 305 条 / `shgg` 351 条，另有 `gddh` 74、`jjcx` 36、`jjdj` 35 等。             |
-| 快讯     | **无**             | —                                                                                 | —                                                           | docx 无 7x24 快讯/新闻/资讯类接口（无标题、正文、时间戳型条目）。                                                             |
-| 龙虎榜   | **有**（5 个接口） | `/hilh/mrxq`、`/hilh/ggsb/{n}`、`/hilh/yybsb/{n}`、`/hilh/jgxw/{n}`、`/hilh/xwmx` | 每日 20:00（每日详情）/ 15:40（其余）；300 次/分钟          | 每日详情 HTTP 200、53ms、7.5 KB，`t=2026-12-04`；个股上榜统计（n=5）HTTP 200、90ms、21 KB、168 行。                           |
+交易提示、龙虎榜与交易日历不能替代完整公告和宏观事件日历。核对各端点的实际字段后再做跨源合并。
 
 ### 龙虎榜接口与字段
 
@@ -430,16 +311,7 @@ pnpm db:ingest --symbol 600519.SH --from 2026-01-05 --to 2026-01-10 --dry-run
 
 ### 经济日历与快讯的结论
 
-厂商**没有**宏观日历（CPI/PMI/利率/财报披露日等）与 7x24 快讯。平台现有的 `cn.calendar.trade_dates` 只是交易日历；事件页若需要宏观日历/快讯，必须另找官方或第三方源（如交易所公告页、国家统计局/央行发布日历、持牌资讯源），并在数据源层按「官方 > 公开网页 > 付费」的顺序接入（见 [crawl-policy](../operations/crawl-policy.md)），本轮不做。
-
-### 接入建议
-
-| 能力              | 建议                                                                                                                                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 龙虎榜            | **现成可接**。厂商标的覆盖沪深两类并且单请求给出「每日详情 + 个股/营业部/机构统计」；可作为 `lhb.cn` 能力的成员与交易所官方源（`cn.lhb.sse`/`cn.lhb.szse`）组成链。接入前先按本节的单位口径做 fixture，`tier=probation` 起。 |
-| 今日交易提示/公告 | **部分可接**。`/hitc/jrts` 适合「今日事项」清单；历史公告仍走巨潮。耗时小、字段为字符串数组，需前端解析「(代码) 名称：说明」。                                                                                               |
-| 新股日历          | **可接但优先级低**。1.88 MB / 4,040 行、每日 17:00 更新，适合缓存 1 天，不宜作为页面首屏同步请求。                                                                                                                           |
-| 经济日历 / 快讯   | **厂商没有**。需要外部源，不能在必盈上伪装实现。                                                                                                                                                                             |
+厂商**没有**宏观日历（CPI/PMI/利率/财报披露日等）与 7x24 快讯。平台现有的 `cn.calendar.trade_dates` 只是交易日历；事件页若需要宏观日历/快讯，必须另找官方或第三方源（如交易所公告页、国家统计局/央行发布日历、持牌资讯源），并在数据源层按「官方 > 公开网页 > 付费」的顺序接入（见 [crawl-policy](../operations/crawl-policy.md)）。
 
 ## 相关文档
 
@@ -450,21 +322,31 @@ pnpm db:ingest --symbol 600519.SH --from 2026-01-05 --to 2026-01-10 --dry-run
 - [运行期密钥](../operations/secrets.md)
 - [同花顺 Fuyao 数据源](fuyao.md)
 
-### 已接入的新增能力（2026-12-09）
+## 补充接口
 
-必盈是唯一付费源，产品默认把它排在链路最前（`DEFAULT_PAID_PRIORITY=["biying","fuyao"]`；`VENDOR_PRIORITY` 可覆盖）。本轮补齐 3 个此前未接的接口：
+以下接口的厂商选择见 [供应商抽象](../design/vendor-abstraction.md)。
 
-| endpoint                     | capability            | 上游                                                | 实测（2026-12-08） | 归一化要点                                                                          |
-| ---------------------------- | --------------------- | --------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------- |
-| `cn.equity.ticks_biying`     | `equity.ticks.cn`     | `/hsrl/zbjy/{裸码}/{licence}`                       | 4,776 逐笔 / 288KB | 只返回最新交易日；`ts=0` 竞价累计量不可求和；收盘竞价取 15:00:0x；15:05+ 盘后仅计数 |
-| `cn.equity.stopprice_biying` | `equity.stopprice.cn` | `/hsstock/stopprice/history/{code}/{licence}?st&et` | 6 行 / 235B        | `{h,l,t}`→`{limitUp,limitDown,date}`；无涨跌幅限制行丢弃                            |
-| `cn.market.lhb_biying`       | `market.lhb.cn`       | `/hilh/mrxq/{licence}`                              | 12 类别 / 5.7KB    | v 万股→股、e 万元→元、val%→比率；类别键透传不翻译                                   |
+| endpoint                     | capability            | 上游                                                | 实测（2026-12-08） | 归一化要点                                               |
+| ---------------------------- | --------------------- | --------------------------------------------------- | ------------------ | -------------------------------------------------------- |
+| `cn.equity.ticks_biying`     | `equity.ticks.cn`     | `/hsrl/zbjy/[yyyyMMdd/]{裸码}/{licence}`            | 最新或指定交易日   | 日期在裸码之前，非查询参数；见下文                       |
+| `cn.equity.stopprice_biying` | `equity.stopprice.cn` | `/hsstock/stopprice/history/{code}/{licence}?st&et` | 6 行 / 235B        | `{h,l,t}`→`{limitUp,limitDown,date}`；无涨跌幅限制行丢弃 |
+| `cn.market.lhb_biying`       | `market.lhb.cn`       | `/hilh/mrxq/{licence}`                              | 12 类别 / 5.7KB    | v 万股→股、e 万元→元、val%→比率；类别键透传不翻译        |
 
-**链路优先级（2026-12-09 起恒定生效）**：必盈 `costTier = "paid"`（订阅付费源），链路解析进入 `paidReady` 桶，付费端点永远排在免费端点之前；同桶内按优先厂商顺序。其余厂商保持各自声明的 fallback 顺序（不做全局重排，避免把东财之类顶成主源）。`VENDOR_PRIORITY` 可整体替换顺序；tier（certified/probation）只表示证据等级，不再决定谁在前。实测：`equity.daily.cn` 主源 = `cn.equity.daily_biying`，`quote.snapshot.cn` 主源 = `cn.equity.quote_biying`，`market.tips.cn` / `market.lhb.*.cn` 也全部指向必盈。
+### 逐笔与开盘撮合
 
-仍在 backlog（需先确认字段口径或体积）：`/hsstock/history/transaction`（资金流日线）、`/hscp/*` 基本面、`/hsstock/history/{macd,ma,boll,kdj}` 指标、`/hslt/new` 新股日历（1.5MB/次）、`/hilh` 其余 4 个龙虎榜统计接口。
+券商全市场 #245 最多允许 12000 行，不接受截断快照。仅在上海 09:25 至 09:30 前接收，严格要求当日 09:25 分钟成交、价等于开高低、精确股数 `pv` 与成交额 `cje` 能对应，冲突裸码隔离。迁移 `0031` 保存真实成交额和昨收；后到逐笔只为同价记录补曲线，不覆盖原价量与观察时间。公开 #292 如仍为前一交易日收盘，只有其收盘与券商昨收相符时才按价格等比例推算竞价流通市值，标 `previous_close_scaled`，不是厂商直接披露的实时流通市值。
 
-### 第三批接入（2026-12-09）：龙虎榜聚合、交易提示、新股日历
+无日期走最新逐笔，交易时段约每小时刷新，不能代替实时竞价。带日期走 2026-08-13 起的盘后归档；只用于回顾，不回写事前快照。倒序先归一为升序；错日、混日或多条冲突撮合拒绝。09:25 前 `ts=0` 只留指示曲线，不能累加或当成交；开盘要求 09:25 分钟内唯一的方向标记 1/2 成交（保守识别，可能漏掉中性撮合），收盘只取 15:00 分钟。连续交易的中性记录保留为未知方向。厂商方向不是资金身份。
+
+### 主动成交分档
+
+区间请求走不含日期的 `transaction` 路径，同时传 `st/et`，最多 365 个自然日；不拆分补抓。`t` 可为交易日或带时分秒，按上海日期归一。重复或超出显式请求日期的结果拒绝；返回最近 `limit` 条。缺日不填零。
+
+[资金流日线](../../packages/datasource/src/endpoints/equity.moneyflow-biying.ts) 通过 `equity.moneyflow.cn` 返回主动买、主动卖与四个规模档，单位元。只用主动侧，不能重复相加被动侧或套用语义未核实的 `jlr`。大单口径含特大单。主动差与大单差均除以全档主动买卖总额，跨日压力用可用日差额之和除以总额之和。只描述订单方向，不能视作账户身份或市场净流入。
+
+[研究工具](../../apps/api/src/agent/flow.ts) 仅取最近 1–20 个已收盘交易日。非目标日期、同日重复、零分母、分档与单侧合计超过 1 元及百万分之一两者中较大的容差时不纳入，逐日列缺口；请求失败只报告错误类别，不转发原始厂商错误。用[对照测试](../../apps/api/src/agent/attention.test.ts)验证总方向与大单方向相反、错日和断档。
+
+### 龙虎榜聚合、交易提示、新股日历
 
 | endpoint                                  | capability                  | 上游                        | 实测              | 归一化要点                                                                              |
 | ----------------------------------------- | --------------------------- | --------------------------- | ----------------- | --------------------------------------------------------------------------------------- |
@@ -475,6 +357,4 @@ pnpm db:ingest --symbol 600519.SH --from 2026-01-05 --to 2026-01-10 --dry-run
 | `cn.market.tips_biying`                   | `market.tips.cn`            | `/hitc/jrts/{licence}`      | 16 类别 / 50.8KB  | 只做结构归一化：类别键 + 原句数组，不解析句式                                           |
 | `cn.market.new_listings_biying`           | `market.new_listings.cn`    | `/hslt/new/{licence}`       | 4,042 行 / 1.52MB | `st/et` 被厂商忽略 → 端点内按窗口裁剪（3–120 天，默认 -7..+30）；只归一化单位明确的字段 |
 
-**新股日历的体积处理**：这是目前最重的必盈响应（1.5MB），且厂商不接受日期参数。端点固定缓存 1 小时、默认只回 37 天窗口、`limit` ≤ 500，实测 2026-12-01..2027-01-10 窗口返回 7 行。
-
-累计接入：必盈 **22 个端点 / 28 条能力**（含 3 条为其他厂商同能力提供备选）。
+**新股日历的体积处理**：该响应约 1.5MB，且厂商不接受日期参数。端点固定缓存 1 小时、默认只回 37 天窗口、`limit` ≤ 500，实测 2026-12-01..2027-01-10 窗口返回 7 行。

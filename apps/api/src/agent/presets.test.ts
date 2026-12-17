@@ -1,4 +1,42 @@
+import { skillTools } from "@epoch/agent/capabilities";
+import type { Db } from "@epoch/db";
 import { describe, expect, it } from "vitest";
+import { TtlCache } from "../lib/cache";
+import { researchCapabilities } from "./capabilities";
+import { compactionPolicy, compression } from "./compression";
+import { BUILTIN_MCP_SERVERS, BUILTIN_PRESETS } from "./presets";
+import { createEpochTools } from "./tools";
+
+it("resolves every built-in skill, group and tool without duplicate registrations", () => {
+  const db = {} as Db;
+  const tools = [...createEpochTools({ db, cache: new TtlCache() }), ...researchCapabilities(db)];
+  const names = tools.map((t) => t.name);
+  expect(new Set(names).size).toBe(names.length);
+  for (const name of skillTools(BUILTIN_SKILLS.map((skill) => skill.id)))
+    expect(names).toContain(name);
+  for (const group of BUILTIN_MCP_SERVERS) {
+    expect(new Set(group.tools).size).toBe(group.tools.length);
+    for (const name of group.tools) expect(names).toContain(name);
+  }
+  for (const p of BUILTIN_PRESETS) {
+    for (const id of p.skills) expect(BUILTIN_SKILLS.some((s) => s.id === id)).toBe(true);
+    for (const name of p.tools) expect(names).toContain(name);
+    for (const id of p.mcpServers) expect(BUILTIN_MCP_SERVERS.some((m) => m.id === id)).toBe(true);
+  }
+  const dragon = builtinPreset("dragon")!;
+  const resolved = toolsForPreset(tools, dragon).map((t) => t.name);
+  expect(resolved.sort()).toEqual([...dragon.tools, ...skillTools(dragon.skills)].sort());
+  expect(toolsForPreset(tools, { ...dragon, skills: [] }).map((t) => t.name)).toEqual(dragon.tools);
+});
+it("bounds compression settings for small models", () => {
+  expect(compression.safeParse({ triggerPercent: 99 }).success).toBe(false);
+  expect(compactionPolicy({}, 8192)).toEqual({
+    triggerPercent: 80,
+    reserveTokens: 4096,
+    keepRecentTokens: 2048,
+  });
+});
+
 import {
   applyToolDefaults,
   BUILTIN_SKILLS,
@@ -22,6 +60,23 @@ describe("builtinPreset", () => {
 });
 
 describe("toolsForPreset", () => {
+  it("unions shared skill and group requirements without granting opt-in tools", () => {
+    const pool = [
+      { name: "get_candles" },
+      { name: "get_indicators" },
+      { name: "team_review", optIn: true },
+    ];
+    const p = {
+      tools: ["__none__"],
+      skills: ["trend-following", "risk-control"],
+      mcpServers: ["epoch-market"],
+    };
+    expect(toolsForPreset(pool, p)).toEqual(pool.slice(0, 2));
+    expect(toolsForPreset(pool, { ...p, mcpServers: [], skills: ["risk-control"] })).toEqual(
+      pool.slice(0, 1),
+    );
+    expect(toolsForPreset(pool, { ...p, mcpServers: [], skills: [] })).toEqual([]);
+  });
   const tools = [{ name: "a" }, { name: "b" }, { name: "c" }];
 
   it("returns every tool for an empty allowlist", () => {
@@ -52,11 +107,10 @@ describe("applyToolDefaults", () => {
       execute: async (input: Record<string, unknown>) => ({ input }),
     };
     const [wrapped] = applyToolDefaults([tool], { get_candles: { market: "cn", limit: 60 } });
-    await expect(
-      (wrapped as unknown as { execute: (input: unknown) => Promise<{ input: unknown }> }).execute({
-        market: "us",
-      }),
-    ).resolves.toEqual({ input: { market: "us", limit: 60 } });
+    expect(wrapped).toMatchObject({
+      defaultArgs: { market: "cn", limit: 60 },
+      execute: tool.execute,
+    });
   });
 
   it("leaves tools without defaults untouched", () => {

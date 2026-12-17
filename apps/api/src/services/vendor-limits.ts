@@ -23,7 +23,7 @@ export const VENDOR_LIMITS: readonly VendorLimitDefinition[] = [
   {
     vendor: "biying",
     prefix: "BIYING",
-    hosts: ["api.biyingapi.com", "all.biyingapi.com"],
+    hosts: ["api.biyingapi.com", "vip.biyingapi.com"],
     defaultDailyBudget: 5_000,
     defaultMinIntervalMs: 500,
   },

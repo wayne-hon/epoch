@@ -9,6 +9,7 @@ import {
   type EndpointRegistry,
   type EndpointTier,
   endpointRegistry,
+  isSupplemental,
   loadTierPins,
   type ProbeResult,
   type ProbeSummary,
@@ -21,6 +22,7 @@ import {
   type TierPolicy,
   tierOverridesFromSummary,
 } from "@epoch/datasource";
+import { marketGovernor } from "./client";
 
 /**
  * In-process probe scheduler: the "daily check-up" without a human curl.
@@ -127,6 +129,7 @@ export interface ProbeReportPayload {
 }
 
 export interface ProbeSchedulerOptions {
+  observe?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Milliseconds between sweep starts; must be positive. */
   intervalMs: number;
   /** Delay before the first sweep; defaults to 60s. */
@@ -202,7 +205,7 @@ function registeredDefinitions(registry: EndpointRegistry): EndpointDefinition[]
   const definitions: EndpointDefinition[] = [];
   for (const id of registry.ids()) {
     const definition = registry.get(id);
-    if (definition) definitions.push(definition);
+    if (definition && !isSupplemental(id)) definitions.push(definition);
   }
   return definitions;
 }
@@ -215,7 +218,7 @@ function registeredDefinitions(registry: EndpointRegistry): EndpointDefinition[]
  * endpoint is sampled once: retrying a WAF block escalates it.
  */
 async function defaultRunProbe(definitions: readonly EndpointDefinition[]): Promise<ProbeResult[]> {
-  return probeAll(definitions);
+  return probeAll(definitions, { governor: marketGovernor });
 }
 
 /** Build the report's per-interface rows from a sweep (same shape as the CLI). */
@@ -365,7 +368,7 @@ export function createProbeScheduler(options: ProbeSchedulerOptions): ProbeSched
   async function execute(): Promise<void> {
     const startedAt = now();
     try {
-      const report = await runOnce();
+      const report = await (options.observe ? options.observe(runOnce) : runOnce());
       logger.info(
         {
           ranAt: report.generatedAt,

@@ -1,9 +1,5 @@
-import { getMarketSessionStatus, marketRegistry } from "@epoch/core";
-import {
-  createDatasourceClient,
-  DatasourceError,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import { getMarketSessionStatus, latestPoolDay, marketRegistry } from "@epoch/core";
+import { DatasourceError } from "@epoch/datasource";
 import { createRoute } from "@hono/zod-openapi";
 import { z } from "zod";
 import {
@@ -25,6 +21,7 @@ import {
   type PoolName,
   parseSparklineSymbols,
 } from "../contracts";
+import { marketData } from "../datasource/client";
 import { HttpError } from "../lib/errors";
 import { computeBoards, loadBoardBars } from "../services/boards";
 import { getOverview } from "../services/market";
@@ -78,8 +75,6 @@ const POOL_CAPABILITY = "equity.pool.cn";
 const SECTOR_CAPABILITY = "equity.sector.cn";
 /** Per-upstream deadline: a degraded block renders instead of hanging the page. */
 const BLOCK_TIMEOUT_MS = 5_000;
-/** Asia/Shanghai is UTC+8 all year (no DST). */
-const SHANGHAI_OFFSET_MS = 8 * 3_600_000;
 
 /**
  * The slice of `DatasourceClient` this module needs.
@@ -98,19 +93,8 @@ export interface MarketDatasourceClient {
 
 let defaultClient: MarketDatasourceClient | null = null;
 
-/**
- * Process-wide interface-layer client.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the datasource routes that register the same
- * catalog at import time.
- */
 export function resolveMarketDatasourceClient(): MarketDatasourceClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return defaultClient ?? marketData;
 }
 
 /** Test seam. `null` restores the lazy process-wide client. */
@@ -124,11 +108,6 @@ export function configureMarketDatasourceClient(
 function datasourceNote(label: string, error: unknown): string {
   if (error instanceof DatasourceError) return `${label} unavailable (${error.code}).`;
   return `${label} unavailable.`;
-}
-
-/** Today on the exchange calendar (`YYYY-MM-DD`, Asia/Shanghai). */
-export function shanghaiToday(nowMs: number = Date.now()): string {
-  return new Date(nowMs + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** Normalised datasource pool payload; the API re-validates it defensively. */
@@ -204,7 +183,7 @@ const poolsRoute = createRoute({
   tags: ["market"],
   summary: "Limit-up / limit-down / strong / new-listing / broken-limit pools",
   description:
-    'One degradable block per pool from the interface layer capability `equity.pool.cn` (currently Biying `cn.equity.pools_biying`, 60s cache). `pool` selects limit_up (`ztgc`), limit_down (`dtgc`), strong (`qsgc`), new (`cxgc`) or broken (`zbgc`); `date` defaults to today (Asia/Shanghai). Rows carry `symbol`, `name`, `price`, `changePercent` (ratio), `amount` (元), `turnoverRate` (ratio) and, when the pool publishes them, `boardCount`, `firstSealTime`/`lastSealTime` (`HH:MM:SS`), `sealAmount` (元), `brokenCount` and `reason`. A non-trading date or an empty pool returns `status: "unavailable"` with a note (never an empty `ok`); the envelope stays 200. An unknown pool name or a malformed date is the shared 400 envelope.',
+    'One degradable block per pool from the interface layer capability `equity.pool.cn` (currently Biying `cn.equity.pools_biying`, 60s cache). `pool` selects limit_up (`ztgc`), limit_down (`dtgc`), strong (`qsgc`), new (`cxgc`) or broken (`zbgc`); `date` defaults to the latest session that has opened (Asia/Shanghai). Rows carry `symbol`, `name`, `price`, `changePercent` (ratio), `amount` (元), `turnoverRate` (ratio) and, when the pool publishes them, `boardCount`, `consecutiveBoards` (strict streak only), `firstSealTime`/`lastSealTime` (`HH:MM:SS`), `sealAmount` (元), `brokenCount` and `reason`. A non-trading date or an empty pool returns `status: "unavailable"` with a note (never an empty `ok`); the envelope stays 200. An unknown pool name or a malformed date is the shared 400 envelope.',
   operationId: "getMarketPools",
   request: { query: MarketPoolsQuerySchema },
   responses: {
@@ -296,7 +275,7 @@ const overviewRoute = createRoute({
 /* ------------------------------------------------------------------ */
 
 /** The map is a storage read recomputed at most once a minute. */
-const MARKET_MAP_CACHE_CONTROL = "public, max-age=60";
+const MARKET_MAP_CACHE_CONTROL = "no-store";
 
 const marketMapRoute = createRoute({
   method: "get",
@@ -304,7 +283,7 @@ const marketMapRoute = createRoute({
   tags: ["market"],
   summary: "Whole-market industry map: groups, breadth and industry leaders",
   description:
-    "A **stored-data** industry map for the whole A-share market: `universe` only accepts `cn` (any other value is the shared 400 envelope). Every cn instrument with **two** stored daily closes becomes a node — `symbol`, `name`, `price` (latest close), `changePercent` (ratio vs the previous close) — grouped by its `instrument_industries.industry` (populated by `pnpm db:sync-industries`; instruments without a classification, including index/ETF rows, are grouped under `其他`). `groups[]` carries the nodes sorted by `changePercent` (desc, then `symbol`), the group order is node count (desc), then weighted `changePercent` (desc); a group's `changePercent` is the **volume-weighted** average (latest daily volume in 股; equal weights when no volume is available — the candle store carries no turnover, so no `amount` is invented). `industries[]` mirrors the groups with `nodes` count and a `leader` (the group's strongest node). `breadth.bins` is a nine-bucket partition of the change percent (`≤-7`, `-7~-5`, `-5~-3`, `-3~-1`, `-1~1` flat, `1~3`, `3~5`, `5~7`, `≥7`), with `up`/`down`/`flat` counts. `asOf` is the **data date of the newest stored bar**, never the request clock; `source` is always `stored` and no datasource is called. Instruments with fewer than two usable closes are counted in `note` instead of being plotted as 0% tiles. No stored closes at all returns 200 + `status: \"unavailable\"` with a note. `Cache-Control: public, max-age=60`.",
+    "Whole-market industry map with breadth and visible tiles. The first request may return stored data while the live overlay refreshes. Use source and asOf, not the request time, to assess freshness. Cache-Control: no-store; the shared server snapshot has a 30s TTL.",
   operationId: "getMarketMap",
   request: { query: MarketMapQuerySchema },
   responses: {
@@ -359,7 +338,7 @@ export function registerMarketRoutes<S extends Schema, B extends string>(app: Ap
     })
     .openapi(poolsRoute, async (c) => {
       const { pool, date } = c.req.valid("query");
-      return c.json(await loadPools(pool, date ?? shanghaiToday()), 200);
+      return c.json(await loadPools(pool, date ?? latestPoolDay()), 200);
     })
     .openapi(sectorsRoute, async (c) => {
       const { level, sector } = c.req.valid("query");

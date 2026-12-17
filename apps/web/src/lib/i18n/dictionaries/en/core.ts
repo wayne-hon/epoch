@@ -1,14 +1,12 @@
 /** Navigation, shared chrome, footer, auth, errors and document metadata. */
 export const core = {
   "nav.overview": "Overview",
-  "nav.markets": "Markets",
   "nav.agent": "Agent",
   "nav.research": "Research",
   "nav.validation": "Validation",
   "nav.groupLabel": "Main navigation",
   "nav.group.market": "Market",
   "nav.group.research": "Research",
-  "nav.group.trading": "Trading",
   "nav.group.system": "System",
   "brand.tagline": "Market intelligence",
   "common.api": "API",
@@ -74,16 +72,11 @@ export const core = {
   "meta.description":
     "Epoch is a composable market intelligence terminal: A-share first, typed end to end, with quotes, indicators and backtesting.",
   "nav.workbench": "Workbench",
-  "nav.daily": "Daily",
-  "nav.cockpit": "Cockpit",
   "nav.ledger": "Ledger",
-  "nav.paper": "Paper",
-  "nav.risk": "Risk",
-  "nav.analytics": "Attribution",
   "nav.usage": "Usage",
   "nav.about": "About Epoch",
   "about.title": "About Epoch",
   "about.intro":
-    "Epoch is a composable market-intelligence terminal for A-share research: quotes, indicators, backtests, validation, the research ledger, paper trading and agent research all live in one typed system.",
+    "Epoch is a composable market-intelligence terminal for A-share research: quotes, indicators, backtests, validation, the research ledger and agent research all live in one typed system.",
   "about.sections": "Product map",
 } as const;

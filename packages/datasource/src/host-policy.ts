@@ -120,8 +120,8 @@ export const DEFAULT_HOST_POLICY_RULES: readonly HostPolicyRule[] = [
   // that. 5000/day is the conservative budget for a credentialed source that
   // also feeds ingestion.
   { host: "api.biyingapi.com", minIntervalMs: 500, dailyBudget: 5_000 },
-  // The vendor's bulky "all stocks" endpoints live on the `all.` host.
-  { host: "all.biyingapi.com", minIntervalMs: 500, dailyBudget: 5_000 },
+  // Bulk requests have a separate three-per-minute allowance.
+  { host: "vip.biyingapi.com", minIntervalMs: 21_000, dailyBudget: 5_000 },
   { host: "sina.com.cn", minIntervalMs: 1_000, dailyBudget: 2_000 },
   { host: "sinajs.cn", minIntervalMs: 1_000, dailyBudget: 2_000 },
   { host: "cninfo.com.cn", minIntervalMs: 1_000, dailyBudget: 1_000 },
@@ -286,6 +286,10 @@ export function resolveHostPolicy(
     ...(override ?? {}),
     breaker: { ...base.breaker, ...(override?.breaker ?? {}) },
   };
+  if (normalizeHost(host) === "vip.biyingapi.com") {
+    merged.minIntervalMs = Math.max(21_000, merged.minIntervalMs);
+    merged.maxConcurrent = 1;
+  }
   return merged;
 }
 
@@ -307,7 +311,12 @@ export interface HostRequestResult {
 export const BLOCKING_HTTP_STATUSES: readonly number[] = [403, 429, 501];
 
 /** Transport failures that mean the same thing as a block. */
-export const BLOCKING_ERROR_CODES: readonly DatasourceErrorCode[] = ["network_error", "timeout"];
+export const BLOCKING_ERROR_CODES: readonly DatasourceErrorCode[] = [
+  "network_error",
+  "timeout",
+  "rate_limited",
+  "upstream_blocked",
+];
 
 const BLOCKING_STATUS_SET = new Set(BLOCKING_HTTP_STATUSES);
 const BLOCKING_CODE_SET = new Set<DatasourceErrorCode>(BLOCKING_ERROR_CODES);
@@ -471,13 +480,17 @@ export class HostGovernor {
       return this.grant(state, nowMs);
     }
 
+    const probe = state.breaker === "half-open";
     try {
       await this.takeSlot(state, state.policy.maxConcurrent);
+      // A prior holder may have spent the remaining budget or tripped the breaker.
+      if (!probe) this.assertAllowed(state);
       const waitMs = state.nextAllowedAt - this.now();
       if (waitMs > 0) await this.sleep(waitMs);
+      if (!probe) this.assertAllowed(state);
     } catch (error) {
       // A custom sleep may reject; never leak the slot or the half-open probe.
-      state.halfOpenProbeInFlight = false;
+      if (probe) state.halfOpenProbeInFlight = false;
       this.releaseSlot(state);
       throw error;
     }

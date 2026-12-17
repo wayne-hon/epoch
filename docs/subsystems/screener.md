@@ -1,10 +1,10 @@
 # 选股器（Screener）
 
-> 范围：`apps/api/src/services/screener.ts`、`apps/api/src/routes/screener.ts`、`apps/api/src/contracts/screener.ts`、`apps/api/src/mcp/catalog.ts`（`screen_stocks`）；数据源依赖接口层能力 `quote.all.cn`（必盈 `hsrl/real/all`）与本地 `instruments` / `instrument_industries` / `candles`。
-
-选股器是「一次请求回答一个条件组合命中哪些股票」的只读引擎：REST 是 `POST /api/v1/screener/query`，MCP 是 `screen_stocks`，两者调同一个 `queryScreener()`，行为与字段完全一致。它同时服务整页筛选（`universe: "cn"` 覆盖全市场）和个股列表内的局部筛选（`industry:<名>` / `watchlist`）。
+> 依据：[`screener.ts`](../../apps/api/src/services/screener.ts) · [`screener.ts`](../../apps/api/src/contracts/screener.ts) · [`screen.ts`](../../apps/api/src/agent/screen.ts) · [`screen.test.ts`](../../apps/api/src/agent/screen.test.ts)
 
 ## 一、结论 / 契约
+
+这里描述 REST 与 MCP 的 `screen_stocks`。对话里的 `screen_market` 使用行情摘要，筛选字段与覆盖范围不同，见 [Agent 工具](agent-harness.md#新增工具与报告)。
 
 | 项       | 结论                                                                                                                                        |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,7 @@
   - `value2` 只允许与 `between` 同时出现，其余算子带上即 400。
 - `sort.field` 用同一套字段白名单；`dir` 默认 `desc`。
 - `universe`：
-  - `cn`：快照打印的全市场（当前约 5,930 行）；回退存储时只取本地 `market = "cn"` 且 `asset_class = "equity"` 的标的；
+  - `cn`：快照打印的全市场；回退存储时只取本地 `market = "cn"` 且 `asset_class = "equity"` 的标的；
   - `industry:<名>`：本地行业分类（`instrument_industries.industry`）等于该名称的标的——只有**已被分类**的本地标的会参与；
   - `watchlist`：登录用户的自选列表并集；匿名调用取精选自选（featured）；空列表返回 `ok` + `total: 0` 并在 `note` 说明。
 
@@ -170,25 +170,11 @@
 - 过滤/排序/截断是纯函数（`matchesScreenerFilter` / `compareScreenerRows`），route 与 MCP 共用，保证两种传输不会漂移。
 - 客户端进程级单例（`resolveScreenerDatasourceClient()`）懒加载接口层注册表，测试用 `configureScreenerDatasourceClient()` 注入假客户端，不联网。
 
-## 八、测试
-
-`apps/api/src/services/__tests__/screener.test.ts` **26 条**，覆盖：
-
-- 各算子（gt/gte/lt/lte/between/eq/in/contains，含 `between` 闭区间边界）与文本大小写不敏感；
-- 缺失字段排除（`pe`/`pb` 条件不把未打印行当 0）；
-- 行业宇宙、精选/用户自选宇宙、未登记快照行不伪造身份、自选行缺少实时打印时回退存储收盘并计数；
-- 排序（缺失值恒最后 + symbol tie-break）、`limit` 只截断返回行而 `total`/`matched` 保持全量口径；
-- 快照失败/空快照回退、`fieldsAvailable` 缩小与 `note` 点名、库空时 `unavailable`；
-- 路由 200 + `Cache-Control: no-store`、默认空 body、10 种非法请求体 400；
-- OpenAPI 中英 operation（`screenStocks`）与 `screener` tag；
-- MCP `screen_stocks` 存在、副作用标签、JSON Schema 与 REST 一致、handler 调同一 service。
-
 ## 九、已知边界
 
-1. **未登记标的没有名字/行业/板块**：快照 5,930 行中本地只登记数百只，其余行只按代码与行情字段参与筛选；`industry`/`board` 条件天然只覆盖本地已登记部分（`note` 会计数）。
+1. **未登记标的没有名字/行业/板块**：未在本地登记的快照行只按代码与行情字段参与筛选；`industry`/`board` 条件天然只覆盖本地已登记部分（`note` 会计数）。
 2. **`pb ← sjl`、`pct60 ← zdf60`、`pctYtd ← zdfnc` 是厂商列名映射**：厂商 docx 未逐列给出这三个中文名，本表按单标的快照的同一映射（`sjl`=市净率）与实测数值口径确定；换厂商时必须重新核对。
 3. **`total` 口径随 source 变化**：live 为快照行数（全市场），stored 为本地 cn equity 行数；这是数据可得性差异，已在 `source`/`note` 中如实标注。
 4. **只支持 AND**：没有 OR/嵌套条件；需要交集以外的组合时按多次请求结果在调用方合并，或扩展 `filters` 分组（会改契约）。
 5. **自选宇宙依赖本地跟踪**：自选里未被 `instruments` 登记的代码会被丢弃并计数；不为此发起逐标的补数请求。
 6. **局部宇宙可能混用存储收盘**：`industry`/`watchlist` 宇宙里某行若不在当次快照中，会回退该标的的库内最新收盘并在 `note` 里计数——`source` 仍为 `live` 表示快照本身可用，逐行新鲜度以 `note` 为准。
-7. **MCP 目录上限 15**：新增 `screen_stocks` 后为 14 条，剩余 1 个位置；再扩工具需要先删/并。

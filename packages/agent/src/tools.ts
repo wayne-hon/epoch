@@ -16,6 +16,13 @@ export function defineTool<TParameters extends z.ZodType>(
 export function toolDeclaration(tool: AgentTool): ToolDeclaration {
   const schema = z.toJSONSchema(tool.parameters, { io: "input" }) as Record<string, unknown>;
   delete schema.$schema;
+  const properties = schema.properties as Record<string, Record<string, unknown>> | undefined;
+  for (const [name, value] of Object.entries(tool.defaultArgs ?? {})) {
+    if (!properties || !Object.hasOwn(properties, name)) continue;
+    properties[name] = { ...properties[name], default: value };
+    if (Array.isArray(schema.required))
+      schema.required = schema.required.filter((key) => key !== name);
+  }
   return {
     name: tool.name,
     description: tool.description,

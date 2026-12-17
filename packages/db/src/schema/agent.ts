@@ -1,8 +1,43 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@epoch/agent";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { Effort } from "@epoch/agent/workspace";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { users } from "./auth";
 
+export const agentMemories = sqliteTable(
+  "agent_memories",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => randomUUID()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").references(() => agentSessions.id, { onDelete: "cascade" }),
+    note: text("note").notNull(),
+    createdAt: integer("created_at")
+      .notNull()
+      .$defaultFn(() => Date.now()),
+  },
+  (table) => [
+    uniqueIndex("agent_memory_session_note").on(table.sessionId, table.userId, table.note),
+  ],
+);
+
+export const agentWorkspaces = sqliteTable("agent_workspaces", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => randomUUID()),
+  userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+});
 export const agentSessions = sqliteTable(
   "agent_sessions",
   {
@@ -10,6 +45,12 @@ export const agentSessions = sqliteTable(
       .primaryKey()
       .$defaultFn(() => randomUUID()),
     userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    archived: integer("archived", { mode: "boolean" }).notNull().default(false),
+    parentId: text("parent_id"),
+    workspaceId: text("workspace_id").references(() => agentWorkspaces.id, {
+      onDelete: "set null",
+    }),
+    effort: text("effort").$type<Effort>().notNull().default("auto"),
     title: text("title").notNull().default("New analysis"),
     model: text("model").notNull(),
     provider: text("provider").notNull(),
@@ -22,6 +63,37 @@ export const agentSessions = sqliteTable(
       .$onUpdate(() => new Date()),
   },
   (table) => [index("agent_sessions_user_idx").on(table.userId, table.updatedAt)],
+);
+
+// One original plan and at most one observation per stage. No edits or branch copies.
+export const shortPlanEvents = sqliteTable(
+  "short_plan_events",
+  {
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    date: text("date").notNull(),
+    phase: text("phase", { enum: ["plan", "auction", "close"] }).notNull(),
+    recordedAt: integer("recorded_at").notNull(),
+    payload: text("payload", { mode: "json" }).$type<unknown>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.date, t.phase] })],
+);
+
+// Workspace files are database-owned, never paths supplied by a model or client.
+export const agentFiles = sqliteTable(
+  "agent_files",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => randomUUID()),
+    sessionId: text("session_id")
+      .notNull()
+      .references(() => agentSessions.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    content: text("content").notNull(),
+  },
+  (table) => [uniqueIndex("agent_files_session_name").on(table.sessionId, table.name)],
 );
 
 /** 可配置的专家模式：不同 tools / SKILL / MCP / 系统提示词偏好。 */
@@ -83,6 +155,7 @@ export const agentCompactions = sqliteTable(
       .notNull()
       .references(() => agentSessions.id, { onDelete: "cascade" }),
     summary: text("summary").notNull(),
+    archive: text("archive", { mode: "json" }).$type<AgentMessage[]>(),
     tokensBefore: integer("tokens_before").notNull(),
     messagesSummarized: integer("messages_summarized").notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().defaultNow(),

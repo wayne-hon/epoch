@@ -104,6 +104,20 @@ beforeEach(() => {
 });
 
 describe("GET /api/v1/instruments/{symbol}/depth", () => {
+  it("selects Beijing depth and reports actual feed provenance", async () => {
+    configureInstrumentProfileClient({
+      run: async (id) => {
+        expect(id).toBe("quote.depth.bse.cn");
+        return { data: DEPTH_PAYLOAD, usedId: "cn.bse.depth_biying", degraded: false };
+      },
+    });
+    const res = await app.request("/api/v1/instruments/920547.BJ/depth");
+    expect(await res.json()).toMatchObject({
+      status: "ok",
+      usedId: "cn.bse.depth_biying",
+      degraded: false,
+    });
+  });
   it("serves the normalised book through the quote.depth.cn capability", async () => {
     const client = fakeClient({ "quote.depth.cn": () => DEPTH_PAYLOAD });
     configureInstrumentProfileClient(client);
@@ -208,8 +222,17 @@ describe("GET /api/v1/instruments/{symbol}/minute-bars", () => {
     }
   });
 
-  it("sends a tail window beyond Biying's cap to the certified Sina endpoint", async () => {
-    const client = fakeClient({ "cn.equity.minute_bars": () => MINUTE_PAYLOAD });
+  it("does not silently display a different symbol or interval", async () => {
+    for (const override of [{ symbol: "000001.SZ" }, { interval: "15m" }]) {
+      configureInstrumentProfileClient(
+        fakeClient({ "equity.minute_bars.cn": () => ({ ...MINUTE_PAYLOAD, ...override }) }),
+      );
+      const res = await app.request("/api/v1/instruments/600519.SH/minute-bars?interval=5m");
+      expect(await res.json()).toMatchObject({ status: "unavailable" });
+    }
+  });
+  it("uses the same vendor priority even for a long minute window", async () => {
+    const client = fakeClient({ "equity.minute_bars.cn": () => MINUTE_PAYLOAD });
     configureInstrumentProfileClient(client);
 
     const response = await app.request(
@@ -218,7 +241,7 @@ describe("GET /api/v1/instruments/{symbol}/minute-bars", () => {
     expect(response.status).toBe(200);
     expect(client.calls).toEqual([
       {
-        id: "cn.equity.minute_bars",
+        id: "equity.minute_bars.cn",
         params: { symbol: "600519.SH", interval: "5m", limit: 800 },
       },
     ]);

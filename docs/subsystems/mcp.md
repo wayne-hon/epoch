@@ -1,12 +1,8 @@
 # MCP action 目录与外部 AI 接入
 
-> 范围：`apps/api/src/mcp/{catalog,server}.ts`、`apps/api/src/routes/mcp.ts`、
-> `apps/api/src/routes/index.ts`、`apps/api/src/env.ts`（`MCP_TOKEN`）、`turbo.json`、
-> 测试 `apps/api/src/mcp/{catalog,mcp}.test.ts`。
-> 目标：把平台已有的行情/研究能力收进**一份手写、可审阅的 action 目录**，用 MCP
-> （Model Context Protocol）JSON-RPC over HTTP 暴露给外部 AI 客户端（Claude、Cursor 等），
-> 而不是让每个客户端各自拼 REST 请求或看到一整套内部接口。
-> 本轮**不改数据库 schema**，REST 端点一个都不改；MCP 只是同一批 service 的第二个传输层。
+> 依据：[`mcp`](../../apps/api/src/mcp) · [`mcp.ts`](../../apps/api/src/routes/mcp.ts)
+
+MCP 是面向外部客户端的传输层，复用服务层。它与模式中的内置工具组不是同一配置。
 
 ## 一、为什么是「目录」而不是新接口
 
@@ -23,7 +19,7 @@
 | `handler`     | 调用 `services/*`；只有 loader 私有在路由里的只读 action 走同源内部子请求             |
 
 `inputSchema` 与 `schema` 同源是关键：**广告出去的契约就是执行的契约**，不存在「文档说可选、
-实现却必填」的缝隙。目录上限 15 条，当前 14 条；新增 action 必须同时补描述、副作用标签、测试与本文档。
+实现却必填」的缝隙。新增 action 必须同时补描述、副作用标签与测试，行为边界变化时更新本文。
 
 ## 二、Action 清单（14 条）
 
@@ -179,12 +175,6 @@ curl -s http://localhost:4000/api/v1/mcp \
 - **无会话状态、无 SSE**：每次 `tools/call` 独立；不实现 MCP 的 resources/prompts、sampling、elicitation。
 - **目录有硬上限**：≤15 条，手写审阅；不自动从 OpenAPI 生成，避免把内部接口意外暴露给外部模型。
 
-## 九、测试
+## 验证
 
-`apps/api/src/mcp/catalog.test.ts`（5 条）与 `apps/api/src/mcp/mcp.test.ts`（26 条）覆盖：
-目录数量/schema/副作用标签、initialize/ping/通知/未知方法/批量与非法 JSON、鉴权矩阵（token 分支、
-常量时间比较分支、会话分支、dev 分支）、14 条 action 的成功调用（行情/指数/K 线/画像/分时/分钟线/盘口/
-概览/涨停板/股池/板块/选股/回测）、未知工具、非法参数、handler 失败、写操作 403（viewer/researcher）、
-approver 与 token 放行、`source=agent` 的 trial 落库、以及 `mcp.call` 审计（含「参数值不落库」）。
-
-> 最后核对：2026-12-07
+[目录测试](../../apps/api/src/mcp/catalog.test.ts) 检查契约和副作用标记，[协议测试](../../apps/api/src/mcp/mcp.test.ts) 覆盖授权、非法参数、失败响应与审计。可用动作以 [目录实现](../../apps/api/src/mcp/catalog.ts) 为准。

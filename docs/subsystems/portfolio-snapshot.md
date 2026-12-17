@@ -1,8 +1,6 @@
-# 组合快照：持久化 + API + portfolioManager 接线
+# 组合快照与团队输入
 
-> 范围：`packages/db`（新表 / 仓储 / 迁移）、`apps/api`（契约 / 路由 / 团队接线）。
-> 目标：让 `portfolioManager` 有真实组合数据可用，而不是每轮都收到 `existingPortfolio: null`。
-> 本轮**不接**自动持仓推导、不做硬约束二次校验、不改 `agent/budget`；portfolio 数据全部来自人工/后续执行写入的快照。
+> 依据：[`portfolio.ts`](../../packages/db/src/repositories/portfolio.ts) · [`portfolio.ts`](../../apps/api/src/routes/portfolio.ts) · [`runs.ts`](../../apps/api/src/agent/team/runs.ts)
 
 ## 一、总体链路
 
@@ -25,7 +23,6 @@ provider 抛错则整轮 fail-closed（`status=failed`, `verdict=no_trade`），
 ## 二、表 `portfolio_snapshots`
 
 迁移：`packages/db/drizzle/0004_nosy_groot.sql`（`pnpm --filter @epoch/db db:generate` 生成，未手改 SQL 语义）。
-本轮只新建表，不涉及 `ALTER TABLE`，因此没有 0002 那种「SQLite 不允许非恒定默认值」的重建表问题。
 
 | 列           | 类型                                  | 说明                                           |
 | ------------ | ------------------------------------- | ---------------------------------------------- |
@@ -71,7 +68,7 @@ provider 抛错则整轮 fail-closed（`status=failed`, `verdict=no_trade`），
 
 ## 三、HTTP API
 
-写入口（POST）在配置了 auth provider 时需要登录；读取与 paper 证据面一样公开（本地/测试 auth 为 `null` 时不设门槛）。
+写入口（POST）在配置了 auth provider 时需要登录；读取公开（本地/测试 auth 为 `null` 时不设门槛）。
 
 ### `POST /api/v1/portfolio/snapshots`
 
@@ -153,55 +150,5 @@ HTTP 侧 `POST /api/v1/agent/team/runs` 的 body 也新增可选 `portfolioSnaps
 - 角色仍看不到 findings / replication 细节，只看 `strategy + factCheck + existingPortfolio`（隔离不变）。
 
 聚合规则不变（`aggregateVerdict`）：`reject` → reject，`park` → no_trade，`include` 不改变其它 fail-closed 规则。
-**已知缺口**：本轮只把权重/风险作为角色输入，没有把 `packages/quant/src/risk.ts` 的硬约束对
-`include + weight` 二次校验；即「Agent 只提议，硬约束不放开」这条还没接上（见第七节）。
 
-## 五、与 paper 账户的关系
-
-| 维度       | `paper_nav` / `paper_fills`                                   | `portfolio_snapshots`                               |
-| ---------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| 回答的问题 | 某策略模拟账本的净值时间序列与成交（GATE 02/03 证据）         | 某真实/研究组合在某一收盘的持仓与权重（供组合风控） |
-| 粒度       | 每账户每天一行 NAV + 逐笔 fill                                | 每个 `(asOf, name)` 一行，内含多个持仓              |
-| 写入者     | 运营/执行模块，gate 评估时读取                                | 人工（当前）→ 后续由执行模块/paper 账本推导         |
-| 关系       | 互相独立。**尚未**自动从 paper fills 推导 portfolio positions | 未来：`paper_accounts` → 持仓 → 每日快照，两者汇合  |
-
-因此当前不要假设「paper 账户有 NAV，团队就能拿到组合」：团队只读 `portfolio_snapshots`。
-想让团队用 paper 账本，需要先写一份对应快照（或实现下一节的推导）。
-
-## 六、测试
-
-本轮新增/更新（均为真实迁移的 in-memory SQLite，不联网）：
-
-- `packages/db/src/__tests__/portfolio.test.ts`：**8** 条 —— 空库读取、写入规范化（symbol 大写/可选字段）、
-  同日替换且保留 `createdAt`、默认 name/cash、跨账本最新、列表倒序+limit、(asOf,name) 唯一索引兜底、非法输入。
-- `apps/api/src/routes/portfolio.test.ts`：**9** 条 —— POST 201/200、asOf 默认今天、400 清单、
-  空库 latest 404、跨账本最新、按 name 过滤+未知账本 404、列表/limit 校验、写需登录读公开、OpenAPI 路径。
-- `apps/api/src/agent/team/orchestrator.test.ts`：+**4** 条 —— provider 组合进入 PM 输入、无数据为 null、
-  显式 `portfolio` 优先且不调 provider、provider 抛错时整轮 fail-closed（`roleCalls=5`）。
-- `apps/api/src/agent/team/runs.test.ts`：+**3** 条 —— 服务层默认 provider：无快照为 null、读最新快照、
-  按 `portfolioSnapshotId` 精确取（而非最新）。
-- `packages/db/src/__tests__/sqlite.test.ts`：新表与 3 个新索引纳入 baseline 断言（26→27 张表，53→56 个索引）。
-
-数量：db **127** 通过（原 119 + 8）；api **226** 通过（原 210 + 16）。
-
-验收命令：
-
-```powershell
-pnpm --filter @epoch/db typecheck
-pnpm --filter @epoch/db test
-pnpm --filter @epoch/api typecheck
-pnpm --filter @epoch/api test
-pnpm typecheck
-```
-
-## 七、后续（按依赖顺序）
-
-1. **硬约束二次校验**：`include` 且带 `weight` 时，用 `packages/quant/src/risk.ts`（单票上限、行业暴露、
-   流动性）复核；不通过则降级为 `park` 或裁剪权重。Agent 提议不等于风控放行。
-2. **自动从成交推导持仓**：以 `paper_fills`（及未来真实成交）为输入，按日滚动持仓 + 收盘价生成
-   `portfolio_snapshots`（`name` 绑定账户），替代人工写入；`shares`/`marketValue` 由推导填充。
-3. **组合时间序列读取**：`GET /snapshots?from=&to=&name=` 与「持仓变化/换手」视图，供复盘与 dissent 解释。
-4. **把快照摘要写进 run 结果**：`TeamRunResult` 增 `portfolioInput`（asOf/权重摘要），
-   让「这一轮 PM 是基于哪份组合决策的」也随 `team_runs.result` 落库（本轮快照只在角色输入里，未持久化）。
-5. **行业/风格暴露**：给快照行加 `exposures`（行业/风格）或从 positions 关联 `instruments.sector` 聚合，
-   让 `riskFlags` 有数据可依，而不是靠模型自述。
+独立团队运行可选择组合快照；Agent 内的团队工具不自动读取持仓。

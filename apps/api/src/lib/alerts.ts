@@ -1,6 +1,5 @@
 /**
- * Outbound alerts for operational events that a human must see: a frozen kill
- * switch, a broken data source, a probe sweep that starts failing.
+ * Outbound alerts for operational events that a human must see: a broken data source, a probe sweep that starts failing.
  *
  * Delivery is best-effort and deliberately dumb: one webhook URL, JSON body,
  * short timeout, no retries inside the request path. Missing configuration is a
@@ -11,7 +10,7 @@
 export type AlertSeverity = "info" | "warning" | "critical";
 
 export interface AlertEvent {
-  /** Stable machine name, e.g. `risk.kill_switch`, `datasource.probe_failed`. */
+  /** Stable machine name, e.g. `datasource.probe_failed`. */
   event: string;
   severity: AlertSeverity;
   /** One-line human summary. */

@@ -52,7 +52,7 @@ export const symbolPage = {
   "sym.draw.persisted": "按标的存在本机",
   "sym.tab.compare": "对比",
   "sym.compare.title": "叠加对比",
-  "sym.compare.hint": "归一化为区间累计涨跌幅，最多 4 只；右侧为百分比轴。",
+  "sym.compare.hint": "分图可独立选择周期，叠加按区间累计涨跌幅对比。",
   "sym.compare.add": "添加",
   "sym.compare.placeholder": "代码，如 000001.SZ",
   "sym.compare.inputLabel": "对比标的代码",

@@ -35,13 +35,11 @@ import {
  * `pnpm db:ingest-hourly -- --symbols 600519.SH,... --limit N`
  *
  * Materialise **real** A-share hourly bars into `candles.interval = '1h'` from
- * the existing `cn.equity.minute_bars` endpoint (`scale=60`, Sina
- * `CN_MarketDataService.getKLineData`): the free interface layer already serves
- * 60-minute bars, so no new endpoint is needed — only a writer.
+ * the equity.minute_bars.cn capability, with the serving endpoints recorded per run.
  *
  * Conventions that matter:
  *
- * - **Bar label.** Sina prints the 60-minute bar's *end* clock (`10:30`,
+ * - **Bar label.** BY and Sina print the 60-minute bar's *end* clock (`10:30`,
  *   `11:30`, `14:00`, `15:00`). The platform labels hourly bars by their
  *   **start** (`core`'s synthetic generator and every consumer assume that), so
  *   the writer subtracts 60 minutes: `10:30+08:00` → `09:30+08:00` → `01:30Z`.
@@ -51,30 +49,30 @@ import {
  * - **Idempotency.** Rows go through the shared `diffBars`/`writeBars` upsert, so
  *   a second run reports `inserted=0 updated=0 unchanged=N`.
  * - **Provenance.** After a successful real write the run records
- *   `data.provenance.cn.1h = { synthetic: false, source: "cn.equity.minute_bars",
+ *   `data.provenance.cn.1h = { synthetic: false, source: "equity.minute_bars.cn",
  *   … }` in `system_flags`. The schema has no per-row source column (adding one
  *   is a migration outside this task's scope), and the seeded non-CN
  *   instruments keep synthetic hourly bars because no free US/HK hourly feed is
  *   available — that flag states it rather than pretending uniformity.
  *
  * Politeness: same floor as every ingest (>=800ms + jitter per symbol, serial,
- * stop on 429/403/501). `--datalen` is capped at 1000 by the endpoint (≈166
+ * stop on 429/403/501). `--datalen` is capped at 1000 by the endpoint (≈250
  * trading days × 4 bars). Nothing is fabricated: a symbol the feed does not
  * serve is reported and skipped, and its stored bars are left untouched.
  */
 
-export const HOURLY_ENDPOINT = "cn.equity.minute_bars";
-/** `cn.equity.minute_bars` caps `datalen` at 1000 (≈166 trading days of 60m). */
+export const HOURLY_ENDPOINT = "equity.minute_bars.cn";
+/** `equity.minute_bars.cn` caps `datalen` at 1000 (≈250 trading days of 60m). */
 const MAX_DATALEN = 1_000;
-/** 60 minutes: the shift from Sina's bar-end clock to the platform's start key. */
+/** 60 minutes: the shift from the bar-end clock to the platform's start key. */
 const ONE_HOUR_MS = 3_600_000;
 
 const USAGE = `Usage: pnpm --filter @epoch/db ingest:hourly -- [options]
        (from the repo root: pnpm db:ingest-hourly -- --symbols 600519.SH,000001.SZ)
 
 Write real A-share 60-minute bars into candles.interval='1h' through the
-datasource endpoint cn.equity.minute_bars (Sina getKLineData scale=60).
-The bar's start clock is stored (Sina prints the end clock), so a real bar
+datasource capability equity.minute_bars.cn (BY first when configured).
+The bar's start clock is stored (the vendor prints the end clock), so a real bar
 replaces the seeded synthetic bar on the same (instrument, interval, ts) key.
 
 Options:
@@ -83,7 +81,7 @@ Options:
   --limit <n>        Max symbols to process (0 = all; also caps --symbols).
                      Default: 0.
   --datalen <n>      Bars requested per symbol (default 1000 = the vendor cap,
-                     ≈166 trading days × 4 hourly bars).
+                     ≈250 trading days × 4 hourly bars).
   --sleep <ms>       Pause between symbols in ms (default: 800; the floor is
                      800 and lower values are rejected — docs/operations/crawl-policy.md).
   --jitter <ms>      Extra uniform[0, n] ms per symbol (default: 300).
@@ -526,6 +524,7 @@ export async function runHourlyIngest(options: HourlyOptions): Promise<void> {
         : await writeHourlyProvenance(db, {
             synthetic: false,
             source: HOURLY_ENDPOINT,
+            usedIds,
             instruments: written,
             bars: inserted + updated + unchanged,
             datalen: options.datalen,

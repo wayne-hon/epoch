@@ -22,8 +22,6 @@ export const errors = {
     "The token budget for this session is exhausted (remaining {remaining}). Start a new session or raise the budget.",
   "errors.BUDGET_EXCEEDED.generic":
     "The token budget for this session is exhausted. Start a new session or raise the budget.",
-  "errors.KILL_SWITCH_ACTIVE":
-    "The platform is frozen (KILL SWITCH active); writes are locked until it is reset.",
   "errors.PROBE_IN_PROGRESS": "A data-source probe is already running. Wait for it to finish.",
   "errors.UNSUPPORTED_MARKET": "This market is not supported.",
   "errors.INTERNAL_ERROR": "The server hit an internal error. Please try again later.",

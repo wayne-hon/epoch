@@ -37,11 +37,7 @@ import { hasNumber, quoteToneClass } from "./tone";
 
 interface IntradayChartProps {
   /** Estimated chip ladder drawn in the right gutter (same price axis). */
-  chips?: readonly { price: number; weight: number }[] | null;
-  chipsAsOf?: string | null;
-  chipsClose?: number | null;
   /** Highlighted cost band (90% or 70% of the chips). */
-  chipsBand?: { low: number; high: number } | null;
 
   points: IntradayPoint[];
   prevClose?: number;
@@ -97,8 +93,7 @@ function toTime(row: IntradayRow): UTCTimestamp {
   return row.time as UTCTimestamp;
 }
 
-import { disposeChart } from "@/components/charts/chips-primitive";
-import { useChipsOverlay } from "@/components/charts/use-chips-overlay";
+import { disposeChart } from "@/components/charts/dispose-chart";
 /**
  * Today's A-share intraday chart: price line + volume-weighted average line +
  * yesterday-close baseline + volume histogram.
@@ -114,10 +109,6 @@ export function IntradayChart({
   prevClose,
   currency,
   height,
-  chips = null,
-  chipsAsOf = null,
-  chipsClose = null,
-  chipsBand = null,
   auction = null,
   auctionOpen = true,
 }: IntradayChartProps) {
@@ -384,15 +375,6 @@ export function IntradayChart({
       chart?.timeScale().unsubscribeVisibleLogicalRangeChange(compute);
     };
   }, [auction, height, rows, light]);
-
-  // 筹码峰：与个股日 K 共用同一套接线。
-  useChipsOverlay({
-    containerRef,
-    chartRef,
-    seriesRef: priceRef,
-    palette,
-    chips: { bins: chips, close: chipsClose, asOf: chipsAsOf, band: chipsBand },
-  });
 
   // Auction reference lines: dashed at the captured match price, labelled on the
   // axis. Rebuilt when the capture arrives or the palette changes (chart recreate).

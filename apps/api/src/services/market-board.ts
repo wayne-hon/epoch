@@ -1,9 +1,5 @@
-import { getMarketDefinition, type InstrumentSummary } from "@epoch/core";
-import {
-  createDatasourceClient,
-  DatasourceError,
-  registerBuiltinEndpoints,
-} from "@epoch/datasource";
+import { getMarketDefinition, type InstrumentSummary, latestPoolDay } from "@epoch/core";
+import { DatasourceError } from "@epoch/datasource";
 import {
   type Db,
   getCandles,
@@ -23,6 +19,7 @@ import {
   type PoolName,
   type TreemapUniverse,
 } from "../contracts";
+import { marketData } from "../datasource/client";
 import type { TtlCache } from "../lib/cache";
 import { getSummaries } from "./market";
 
@@ -73,9 +70,6 @@ const TREEMAP_CACHE_MS = 2_000;
 const SPARKLINE_CACHE_MS = 60_000;
 const FEATURED_TTL_MS = 60_000;
 
-/** Asia/Shanghai is UTC+8 all year (no DST); the pool feed is keyed by trade date. */
-const SHANGHAI_OFFSET_MS = 8 * 3_600_000;
-
 /**
  * The slice of `DatasourceClient` this module needs.
  *
@@ -92,19 +86,8 @@ export interface MarketBoardDatasourceClient {
 
 let defaultClient: MarketBoardDatasourceClient | null = null;
 
-/**
- * Process-wide interface-layer client.
- *
- * `registerBuiltinEndpoints()` is idempotent (it only adds missing ids), so this
- * lazy fallback is safe next to the datasource routes that register the same
- * catalog at import time.
- */
 export function resolveMarketBoardDatasourceClient(): MarketBoardDatasourceClient {
-  if (defaultClient === null) {
-    registerBuiltinEndpoints();
-    defaultClient = createDatasourceClient();
-  }
-  return defaultClient;
+  return defaultClient ?? marketData;
 }
 
 /** Test seam. `null` restores the lazy process-wide client. */
@@ -118,11 +101,6 @@ export function configureMarketBoardDatasourceClient(
 function datasourceNote(label: string, error: unknown): string {
   if (error instanceof DatasourceError) return `${label} unavailable (${error.code})`;
   return `${label} unavailable`;
-}
-
-/** Today on the exchange calendar (`YYYY-MM-DD`, Asia/Shanghai). */
-function exchangeToday(nowMs: number = Date.now()): string {
-  return new Date(nowMs + SHANGHAI_OFFSET_MS).toISOString().slice(0, 10);
 }
 
 /** Freshest of two ISO instants, preserving the wire string of the winner. */
@@ -336,7 +314,7 @@ async function resolveTreemapUniverse(
   const symbols: string[] = [];
   const names = new Map<string, string>();
   const failures: string[] = [];
-  const date = exchangeToday();
+  const date = latestPoolDay();
   for (const pool of TREEMAP_POOLS) {
     try {
       const run = await client.run(

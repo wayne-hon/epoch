@@ -50,7 +50,7 @@ export const research = {
   "validation.variants.summary": "k_eff {kEffective} · U {score}",
   "validation.notes.title": "结论与限制",
   "validation.disclaimer":
-    "验证报告是历史模拟，不构成投资建议；GATE 02/03 需要真实模拟盘与真实成交，系统不会伪造通过。",
+    "验证报告是历史模拟，不构成投资建议；缺少独立证据时，不应推断后续闸门已通过。",
   "validation.quality.title": "数据质量",
   "validation.snapshot.title": "本次 as-of 快照",
   "validation.snapshot.subtitle": "报告锁定的冻结 universe 与覆盖率证据。",

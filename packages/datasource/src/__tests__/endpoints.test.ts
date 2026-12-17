@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ENDPOINT_ID_PATTERN, type EndpointDefinition } from "../definition";
 import { builtinEndpoints, registerBuiltinEndpoints } from "../endpoints";
+import { isSupplemental } from "../endpoints/biying-manifest";
 import { createBiyingBseEndpoints } from "../endpoints/cn.bse-biying";
 import {
   BIYING_ALL_QUOTE_ENDPOINT_ID,
@@ -635,7 +636,7 @@ function catalogFetch(fixtures: Record<string, unknown>): FetchLike {
     // matched explicitly before the single-symbol branch for clarity.
     if (url.includes("/hsrl/ssjy_more/")) return jsonResponse(fixtures.biying_batch_quote);
     // Fourteenth batch (2026-12-07): the whole-market snapshot lives on
-    // `all.biyingapi.com/hsrl/real/all/`, which is a bare array with the market
+    // `vip.biyingapi.com/hsrl/real/all/`, which is a bare array with the market
     // cap columns (`sz`/`lt`) and no `jys`. Matched before the single-symbol
     // branch because the two share the `/hsrl/` prefix.
     if (url.includes("/hsrl/real/all/")) return jsonResponse(fixtures.biying_all_quote);
@@ -1606,97 +1607,99 @@ describe("offline probe sweep", () => {
     // is the point: no credential → no network). Probe them through instances
     // constructed with a fixture credential so the sweep still covers their
     // parsers and schemas (Tushare, Fuyao, Biying).
-    const sweepEndpoints = builtinEndpoints.map((definition) => {
-      if (definition.id === "cn.equity.daily_tushare") {
-        return createTushareDailyEndpoint({ token: "fixture-token" });
-      }
-      if (definition.id === "cn.equity.daily_fuyao") {
-        return createFuyaoDailyEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === "cn.equity.quote_fuyao") {
-        return createFuyaoQuoteEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_DAILY_ENDPOINT_ID) {
-        return createBiyingDailyEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_QUOTE_ENDPOINT_ID) {
-        return createBiyingQuoteEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_UNIVERSE_ENDPOINT_ID) {
-        return createBiyingUniverseEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_MINUTE_BARS_ENDPOINT_ID) {
-        return createBiyingMinuteBarsEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_DEPTH_ENDPOINT_ID) {
-        return createBiyingDepthEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_INDEX_DAILY_ENDPOINT_ID) {
-        return createBiyingIndexDailyEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_INDEX_QUOTE_ENDPOINT_ID) {
-        return createBiyingIndexQuoteEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_POOLS_ENDPOINT_ID) {
-        return createBiyingPoolsEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_SECTORS_ENDPOINT_ID) {
-        return createBiyingSectorsEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_BATCH_QUOTE_ENDPOINT_ID) {
-        return createBiyingBatchQuoteEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_INDUSTRY_TREE_ENDPOINT_ID) {
-        return createBiyingIndustryTreeEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_INDUSTRY_MEMBERS_ENDPOINT_ID) {
-        return createBiyingIndustryMembersEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_ALL_QUOTE_ENDPOINT_ID) {
-        return createBiyingAllQuoteEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_TICKS_ENDPOINT_ID) {
-        return createBiyingTicksEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_STOPPRICE_ENDPOINT_ID) {
-        return createBiyingStoppriceEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_LHB_ENDPOINT_ID) {
-        return createBiyingLhbEndpoint({ apiKey: "fixture-key" });
-      }
-      {
-        const rank = createBiyingLhbRankEndpoints({ apiKey: "fixture-key" }).find(
-          (candidate) => candidate.id === definition.id,
-        );
-        if (rank !== undefined) return rank;
-      }
-      if (definition.id === BIYING_TIPS_ENDPOINT_ID) {
-        return createBiyingTipsEndpoint({ apiKey: "fixture-key" });
-      }
-      if (definition.id === BIYING_NEW_LISTINGS_ENDPOINT_ID) {
-        return createBiyingNewListingsEndpoint({
-          apiKey: "fixture-key",
-          now: () => 1_797_000_000_000,
-        });
-      }
-      {
-        const keyed = [
-          ...BIYING_EXTENDED_BARS.map((variant) =>
-            createBiyingExtendedBarsEndpoint(variant, { apiKey: "fixture-key" }),
-          ),
-          createBiyingMoneyflowEndpoint({ apiKey: "fixture-key" }),
-          createBiyingRealtimeEndpoint({ apiKey: "fixture-key" }),
-          ...createBiyingBseEndpoints({ apiKey: "fixture-key" }),
-          ...(["macd", "kdj", "ma", "boll"] as const).map((indicator) =>
-            createBiyingIndicatorEndpoint(indicator, { apiKey: "fixture-key" }),
-          ),
-          ...createBiyingFundamentalEndpoints({ apiKey: "fixture-key" }),
-        ];
-        const replacement = keyed.find((candidate) => candidate.id === definition.id);
-        if (replacement !== undefined) return replacement;
-      }
-      return definition;
-    });
+    const sweepEndpoints = builtinEndpoints
+      .filter((e) => !isSupplemental(e.id))
+      .map((definition) => {
+        if (definition.id === "cn.equity.daily_tushare") {
+          return createTushareDailyEndpoint({ token: "fixture-token" });
+        }
+        if (definition.id === "cn.equity.daily_fuyao") {
+          return createFuyaoDailyEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === "cn.equity.quote_fuyao") {
+          return createFuyaoQuoteEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_DAILY_ENDPOINT_ID) {
+          return createBiyingDailyEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_QUOTE_ENDPOINT_ID) {
+          return createBiyingQuoteEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_UNIVERSE_ENDPOINT_ID) {
+          return createBiyingUniverseEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_MINUTE_BARS_ENDPOINT_ID) {
+          return createBiyingMinuteBarsEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_DEPTH_ENDPOINT_ID) {
+          return createBiyingDepthEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_INDEX_DAILY_ENDPOINT_ID) {
+          return createBiyingIndexDailyEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_INDEX_QUOTE_ENDPOINT_ID) {
+          return createBiyingIndexQuoteEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_POOLS_ENDPOINT_ID) {
+          return createBiyingPoolsEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_SECTORS_ENDPOINT_ID) {
+          return createBiyingSectorsEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_BATCH_QUOTE_ENDPOINT_ID) {
+          return createBiyingBatchQuoteEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_INDUSTRY_TREE_ENDPOINT_ID) {
+          return createBiyingIndustryTreeEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_INDUSTRY_MEMBERS_ENDPOINT_ID) {
+          return createBiyingIndustryMembersEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_ALL_QUOTE_ENDPOINT_ID) {
+          return createBiyingAllQuoteEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_TICKS_ENDPOINT_ID) {
+          return createBiyingTicksEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_STOPPRICE_ENDPOINT_ID) {
+          return createBiyingStoppriceEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_LHB_ENDPOINT_ID) {
+          return createBiyingLhbEndpoint({ apiKey: "fixture-key" });
+        }
+        {
+          const rank = createBiyingLhbRankEndpoints({ apiKey: "fixture-key" }).find(
+            (candidate) => candidate.id === definition.id,
+          );
+          if (rank !== undefined) return rank;
+        }
+        if (definition.id === BIYING_TIPS_ENDPOINT_ID) {
+          return createBiyingTipsEndpoint({ apiKey: "fixture-key" });
+        }
+        if (definition.id === BIYING_NEW_LISTINGS_ENDPOINT_ID) {
+          return createBiyingNewListingsEndpoint({
+            apiKey: "fixture-key",
+            now: () => 1_797_000_000_000,
+          });
+        }
+        {
+          const keyed = [
+            ...BIYING_EXTENDED_BARS.map((variant) =>
+              createBiyingExtendedBarsEndpoint(variant, { apiKey: "fixture-key" }),
+            ),
+            createBiyingMoneyflowEndpoint({ apiKey: "fixture-key" }),
+            createBiyingRealtimeEndpoint({ apiKey: "fixture-key" }),
+            ...createBiyingBseEndpoints({ apiKey: "fixture-key" }),
+            ...(["macd", "kdj", "ma", "boll"] as const).map((indicator) =>
+              createBiyingIndicatorEndpoint(indicator, { apiKey: "fixture-key" }),
+            ),
+            ...createBiyingFundamentalEndpoints({ apiKey: "fixture-key" }),
+          ];
+          const replacement = keyed.find((candidate) => candidate.id === definition.id);
+          if (replacement !== undefined) return replacement;
+        }
+        return definition;
+      });
     const results = await probeAll(sweepEndpoints, {
       fetchImpl: catalogFetch(FIXTURES),
       sleep: async () => {},

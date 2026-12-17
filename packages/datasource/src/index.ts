@@ -10,6 +10,8 @@
  * Public surface is deliberately small: one exit file, no deep imports.
  */
 
+export { type BiyingFeed, biyingFeeds, publicationTime, requestTimeout } from "./biying-schedule";
+export { BROKER_BOOK_ID, BROKER_BOOK_LIMIT, brokerOpening } from "./broker-opening";
 export {
   type CachedResult,
   type CacheSource,
@@ -83,6 +85,7 @@ export {
   VENDOR_ID_PATTERN,
 } from "./definition";
 export { builtinEndpoints, registerBuiltinEndpoints } from "./endpoints";
+export { isSupplemental } from "./endpoints/biying-manifest";
 export {
   type CreateFuyaoDailyEndpointOptions,
   createFuyaoDailyEndpoint,
@@ -127,11 +130,14 @@ export {
   fuyaoQuoteEndpoint,
   parseFuyaoSnapshot,
 } from "./endpoints/equity.quote-fuyao";
+export { BIYING_TICKS_ARCHIVE_START } from "./endpoints/equity.ticks-biying";
+export { BIYING_BATCH_QUOTE_MAX_SYMBOLS } from "./endpoints/quote.batch-biying";
 export {
   DATASOURCE_ERROR_CODES,
   DatasourceError,
   type DatasourceErrorCode,
   type DatasourceErrorOptions,
+  stopFeed,
 } from "./errors";
 export {
   buildFallbackPlan,
@@ -147,6 +153,7 @@ export {
   executeEndpointWithFallbacks,
   isDegradableErrorCode,
 } from "./execute";
+export { type FeedAttempt, observeFeedAttempts } from "./feed-attempt";
 export {
   BLOCKING_ERROR_CODES,
   BLOCKING_HTTP_STATUSES,

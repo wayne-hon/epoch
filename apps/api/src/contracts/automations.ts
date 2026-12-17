@@ -23,6 +23,7 @@ export const AutomationSchema = z.object({
   condition: AutomationConditionSchema.nullable(),
   nextRunAt: z.string().nullable(),
   lastRunAt: z.string().nullable(),
+  sessionId: z.string().nullable(),
   lastSessionId: z.string().nullable(),
   lastStatus: AutomationRunStatusSchema.nullable(),
   lastError: z.string().nullable(),
@@ -38,7 +39,8 @@ export const AutomationBodySchema = z.object({
   kind: AutomationKindSchema,
   enabled: z.boolean().optional(),
   prompt: z.string().trim().min(1).max(4000),
-  presetId: z.uuid().nullable().optional(),
+  sessionId: z.uuid().nullable().optional(),
+  presetId: z.string().trim().min(1).max(128).nullable().optional(),
   schedule: AutomationScheduleSchema.nullable().optional(),
   condition: AutomationConditionSchema.nullable().optional(),
 });

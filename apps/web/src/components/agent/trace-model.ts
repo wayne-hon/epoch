@@ -3,7 +3,7 @@ import type { LiveToolRun } from "@/lib/agent";
 
 /**
  * 轨迹模型：把会话消息（含 assistant 的多段内容与 toolResult）摊平成一条按时间
- * 排列的事件流，供「轨迹」Tab 的列表与右侧详情面板使用。
+ * 排列的事件流，供「轨迹」Tab 的泳道、列表与行内详情使用。
  *
  * 纯函数、无 React：工具调用参数、结果、耗时、错误都在事件里，便于单测与复用
  * （整页 Agent 与悬浮窗共用同一份数据）。
@@ -18,12 +18,25 @@ export type TraceKind =
   | "toolResult"
   | "error";
 
+// Tool requests originate with the model; their results belong to the tool lane.
+export const traceLane = {
+  user: 1,
+  system: 2,
+  summary: 2,
+  assistant: 2,
+  thinking: 2,
+  error: 2,
+  toolCall: 2,
+  toolResult: 3,
+} as const satisfies Record<TraceKind, number>;
 export interface TraceItem {
   id: string;
   kind: TraceKind;
   /** Message timestamp (epoch ms); ordering is stable for equal stamps. */
   at: number;
   title: string;
+  model?: string;
+  tokens?: number;
   toolName?: string;
   toolCallId?: string;
   status?: "pending" | "running" | "done" | "error";
@@ -44,6 +57,11 @@ export function buildTrace(
   streaming: AssistantMessage | null = null,
 ): TraceItem[] {
   const items: TraceItem[] = [];
+  const results = new Map(
+    messages
+      .filter((message) => message.role === "toolResult")
+      .map((result) => [result.toolCallId, result]),
+  );
   const index = { value: 0 };
   const push = (item: Omit<TraceItem, "id">): void => {
     index.value += 1;
@@ -55,6 +73,8 @@ export function buildTrace(
       if (part.type === "text" && part.text.trim().length > 0) {
         push({
           kind: "assistant",
+          model: message.model,
+          tokens: message.usage.totalTokens,
           at: message.timestamp,
           title: part.text.trim().slice(0, 72),
           text: part.text,
@@ -68,15 +88,22 @@ export function buildTrace(
         });
       } else if (part.type === "toolCall") {
         const call = part as ToolCallContent;
+        const result = results.get(call.id);
+        const live = liveRuns[call.id];
         push({
           kind: "toolCall",
+          model: message.model,
+          tokens: message.usage.totalTokens,
           at: message.timestamp,
           title: call.name,
           toolName: call.name,
           toolCallId: call.id,
           args: call.arguments,
-          status: liveRuns[call.id]?.status ?? "pending",
-          text: prefix,
+          status: result ? (result.isError ? "error" : "done") : (live?.status ?? "pending"),
+          durationMs: result?.durationMs ?? live?.durationMs,
+          content: result?.content ?? live?.content,
+          details: result?.details ?? live?.details,
+          text: prefix || undefined,
         });
       }
     }
@@ -157,9 +184,14 @@ export function traceCounts(items: readonly TraceItem[]): {
   toolCalls: number;
   errors: number;
 } {
+  const failedCalls = new Set(
+    items
+      .filter((item) => item.status === "error" && item.toolCallId)
+      .map((item) => item.toolCallId),
+  );
   return {
     total: items.length,
     toolCalls: items.filter((item) => item.kind === "toolCall").length,
-    errors: items.filter((item) => item.kind === "error" || item.status === "error").length,
+    errors: items.filter((item) => item.kind === "error").length + failedCalls.size,
   };
 }
